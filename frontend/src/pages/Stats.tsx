@@ -80,7 +80,7 @@ function StatsPage({ rovers }: { rovers: Rover[] }) {
 
   const wide = useMedia("(min-width: 760px)");
   const [open, setOpen] = useState(wide);
-  const [pickerOpen, setPickerOpen] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const chosenRovers = rovers.filter((r) => draft.rovers.includes(r.id));
   const toggleRover = (id: string) => setDraft(toggleRoverDraft(draft, id, cams.lists, setDraft));
   const toggleCamera = (code: string) =>
@@ -483,9 +483,8 @@ function Summary({
                 <Link
                   class="btn btn-sm"
                   href={searchLinkFor(g.rover, applied, lists[g.rover], data.groups.length === 1)}
-                  aria-label={`Search ${name} photos`}
                 >
-                  Search these photos
+                  Search {name} photos
                 </Link>
               </div>
             </article>

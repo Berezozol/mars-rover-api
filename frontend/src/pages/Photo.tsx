@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, errorFromResponse, imageEndpoint, NETWORK_ERROR, ApiError } from "../api/client";
 import { describeError } from "../api/errors";
 import {
@@ -18,7 +18,7 @@ import { ErrorAlert, PageSkeleton } from "../components/States";
 import { dateTimeUtc, hoursBetween, safeHref, timeOf } from "../lib/format";
 import { feedPath, hasFeed } from "../lib/feed";
 import { useAsync, useRovers, useTitle } from "../lib/hooks";
-import { Link, qs, safeDecode, useQuery } from "../router";
+import { Link, navigate, qs, safeDecode, useQuery } from "../router";
 
 const SIZES: { value: ImageSize; label: string }[] = [
   { value: "small", label: "Small" },
@@ -261,6 +261,39 @@ function PhotoView({
   else if (photo.in_sol) neighbors = neighborsFromInSol(photo.in_sol, from);
   const filterText = [ctx.filters.camera, ctx.filters.sample_type].filter(Boolean).join(" · ");
   const sameFrom = from ?? camHref;
+
+  // Right arrow = Older, left arrow = Newer: the same moves as the links of the sequence bar.
+  const steps = useRef({ newer: neighbors?.newer ?? null, older: neighbors?.older ?? null });
+  steps.current = { newer: neighbors?.newer ?? null, older: neighbors?.older ?? null };
+  // Layout effect: the keys work as soon as the bar with the links is on screen.
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      if (
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.defaultPrevented ||
+        e.repeat ||
+        e.isComposing
+      )
+        return;
+      const t = e.target;
+      if (
+        t instanceof Element &&
+        t.closest("input, select, textarea, [contenteditable]:not([contenteditable='false'])")
+      ) {
+        return;
+      }
+      const step = e.key === "ArrowRight" ? steps.current.older : steps.current.newer;
+      if (!step) return;
+      e.preventDefault();
+      navigate(photoHref(step.id, step.from));
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <>

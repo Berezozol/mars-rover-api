@@ -1,7 +1,7 @@
 /* Page-level styles, consolidated from the <style> blocks of design/mockups/*.html */
 
 html {
-  scroll-padding-top: 72px;
+  scroll-padding-top: calc(var(--header-h, 57px) + 15px);
 }
 .skip-link {
   position: absolute;
@@ -387,6 +387,32 @@ pre.raw {
   display: grid;
   gap: var(--s4);
 }
+.filters-body {
+  display: grid;
+  gap: var(--s4);
+}
+.filters-folded {
+  padding: 0;
+  gap: 0;
+}
+.filters-folded .filters-bar {
+  flex-wrap: nowrap;
+  padding: var(--s3);
+  gap: var(--s2);
+}
+.filters-folded .filters-bar .summary-text {
+  flex-basis: 0;
+}
+.filters-folded .filters-bar .filters-toggle {
+  flex: none;
+}
+.filters-folded .filters-body {
+  padding: var(--s3) var(--s4) var(--s4);
+  border-top: 1px solid var(--border);
+}
+.filters-folded .filters-body[data-collapsed="true"] {
+  display: none;
+}
 .when {
   display: flex;
   gap: var(--s3);
@@ -559,6 +585,7 @@ details.more .chips {
 .stage img {
   max-width: 100%;
   max-height: 80vh;
+  object-fit: contain;
   height: auto;
   display: block;
 }
@@ -1268,7 +1295,7 @@ table.samples {
   white-space: nowrap;
 }
 .samples tbody tr {
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(var(--header-h, 57px) + 15px);
 }
 .samples tbody tr.target th,
 .samples tbody tr.target td {
@@ -1458,4 +1485,36 @@ table.samples {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* First screen of a photo: keep the frame short enough for the Newer / Older bar to show on a laptop. */
+@media (min-width: 760px) {
+  .stage img {
+    max-height: 52vh;
+  }
+}
+
+/* Photos filters on wide screens: "Find by" and "Sample type" share a row, cameras span the width. */
+@media (min-width: 760px) {
+  .filters:not(.filters-folded) .filters-body {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: var(--s5);
+  }
+  .filters:not(.filters-folded) .filters-body > .filter-full {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Photos filters on wide screens: tighter spacing keeps the first row of photos in the first screen. */
+@media (min-width: 760px) {
+  .filters:not(.filters-folded) {
+    padding: var(--s3) var(--s4);
+  }
+  .filters:not(.filters-folded) .filters-body {
+    row-gap: var(--s2);
+  }
+  .filters:not(.filters-folded) .when {
+    row-gap: var(--s2);
+  }
 }

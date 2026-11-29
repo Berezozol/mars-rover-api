@@ -76,6 +76,13 @@ const roverChip = (name: string) => screen.getByRole("button", { name: new RegEx
 const camChip = (code: string) => screen.getByRole("button", { name: new RegExp(`^${code}\\b`) });
 const typeInto = (label: string, value: string) =>
   fireEvent.input(screen.getByLabelText(label), { target: { value } });
+/** The camera list is folded on arrival (first-screen package): unfold it before choosing cameras. */
+const openCameras = () => {
+  const toggle = document.querySelector<HTMLButtonElement>(
+    'button[aria-controls="search-cameras"]',
+  )!;
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+};
 
 describe("Search: request and results", () => {
   it("AC-1: opens without parameters, asks newest-first for all rovers and shows credit on every tile", async () => {
@@ -114,6 +121,7 @@ describe("Search: request and results", () => {
     await screen.findByTestId("search-form");
     await waitFor(() => expect(searchCalls(m)).toHaveLength(1));
     fireEvent.click(roverChip("Spirit")); // toggles Spirit off
+    openCameras();
     // both Curiosity and Perseverance have NAVCAM_LEFT: pick the first chip
     fireEvent.click((await screen.findAllByRole("button", { name: /^NAVCAM_LEFT\b/ }))[0]!);
     typeInto("From sol", "100");
@@ -147,6 +155,8 @@ describe("Search: request and results", () => {
 
   it("AC-5: at most 10 cameras; the 11th is blocked", async () => {
     setup(page([photo(1)], 1), "/search?rovers=curiosity");
+    await screen.findByTestId("search-form");
+    openCameras();
     await screen.findByRole("button", { name: /^CHEMCAM_RMI\b/ });
     const codes = CURIOSITY_CAMS.map((c) => c.code);
     for (const c of codes.slice(0, 10)) fireEvent.click(camChip(c));
@@ -166,6 +176,7 @@ describe("Search: request and results", () => {
     await screen.findByRole("button", { name: /^MAHLI( |$)/ });
     await waitFor(() => expect(searchCalls(m)).toHaveLength(1));
     fireEvent.click(roverChip("Perseverance"));
+    openCameras();
     fireEvent.click(await screen.findByRole("button", { name: /^SKYCAM( |$)/ }));
     submit();
     await waitFor(() => expect(searchCalls(m)).toHaveLength(2));

@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, photosRequestLine } from "../api/client";
 import type { Camera, NearestSols, Photo, PhotoQuery, Rover } from "../api/types";
 import { FILTER_SAMPLE_TYPES } from "../api/types";
@@ -12,7 +12,7 @@ import { Subscribe } from "../components/Subscribe";
 import { EmptyState, ErrorAlert, GridSkeleton, PageSkeleton } from "../components/States";
 import { fmt, short, statusLabel } from "../lib/format";
 import { stopLabel, type StopFilter } from "../lib/maplinks";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
 
 const PER_PAGE_CHOICES = [24, 48, 96];
@@ -90,12 +90,12 @@ export function Photos({ roverId }: { roverId: string }) {
       <RoverTabs rovers={rovers.data} current={rover.id} to={(id) => `/rovers/${id}`} />
       <ViewTabs rover={rover.id} name={rover.name} current="photos" />
       <PageHead rover={rover} />
-      <Rover3D roverId={rover.id} />
       {rover.max_sol === null ? (
         <EmptyState title="No photos yet">This rover has no imported photos.</EmptyState>
       ) : (
         <Browser rover={rover} maxSol={rover.max_sol} />
       )}
+      <Rover3D roverId={rover.id} />
     </>
   );
 }
@@ -543,172 +543,247 @@ function FilterForm(p: FormProps) {
     else p.onSol(solText.trim());
   };
 
-  return (
-    <form class="card filters" aria-label="Photo filters" onSubmit={submit}>
-      <div class="when">
-        <div class="field">
-          <span class="label" id="mode-label">
-            Find by
-          </span>
-          <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
-            <input
-              type="radio"
-              name="mode"
-              id="mode-sol"
-              checked={!p.byDate}
-              onChange={() => p.byDate && p.onMode("sol")}
-            />
-            <label for="mode-sol">Sol</label>
-            <input
-              type="radio"
-              name="mode"
-              id="mode-date"
-              checked={p.byDate}
-              onChange={() => !p.byDate && p.onMode("date")}
-            />
-            <label for="mode-date">Earth date</label>
-          </div>
-        </div>
-        <div class="field">
-          <label for="sol">Sol</label>
-          <div class="sol-step">
-            <Link
-              class="btn btn-sm"
-              aria-label="Previous sol"
-              aria-disabled={p.byDate || p.prevSol === undefined}
-              tabIndex={p.byDate || p.prevSol === undefined ? -1 : undefined}
-              href={p.prevSol === undefined ? "#" : p.solHref(p.prevSol)}
-              onClick={(e) =>
-                p.byDate || p.prevSol === undefined ? e.preventDefault() : p.onStep(e)
-              }
-            >
-              ‹
-            </Link>
-            <input
-              id="sol"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={p.maxSol}
-              value={p.byDate ? "" : solText}
-              disabled={p.byDate}
-              aria-describedby="sol-hint"
-              onInput={(e) => setSolText(e.currentTarget.value)}
-            />
-            <Link
-              class="btn btn-sm"
-              aria-label="Next sol"
-              aria-disabled={p.byDate || p.nextSol === undefined}
-              tabIndex={p.byDate || p.nextSol === undefined ? -1 : undefined}
-              href={p.nextSol === undefined ? "#" : p.solHref(p.nextSol)}
-              onClick={(e) =>
-                p.byDate || p.nextSol === undefined ? e.preventDefault() : p.onStep(e)
-              }
-            >
-              ›
-            </Link>
-          </div>
-        </div>
-        <div class="field">
-          <label for="earth-date">Earth date (UTC)</label>
-          <input
-            id="earth-date"
-            type="date"
-            value={p.byDate ? dateText : ""}
-            disabled={!p.byDate}
-            onInput={(e) => setDateText(e.currentTarget.value)}
-          />
-        </div>
-        <button class="btn" type="submit">
-          Go
-        </button>
-        <button class="btn btn-primary" type="button" onClick={p.onLatest}>
-          Latest sol
-        </button>
-        <span class="hint" id="sol-hint">
-          Sol and Earth date can’t be combined — pick one.
-        </span>
-      </div>
+  // On a phone the form folds into one line: the sol steppers and a summary stay, the rest opens on demand.
+  const wideScreen = useMedia("(min-width: 760px)");
+  const [open, setOpen] = useState(false);
+  const folded = !wideScreen;
+  const hidden = folded && !open;
+  // When the body of the form hides while the focus is inside it (the window got narrow), the focus
+  // moves to the "Filters" button. `focusInside` remembers where the focus was before the hiding.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const focusInside = useRef(false);
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      focusInside.current = !!panelRef.current?.contains(e.target as Node);
+    };
+    const onPointer = (e: Event) => {
+      if (!panelRef.current?.contains(e.target as Node)) focusInside.current = false;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!hidden) return;
+    const active = document.activeElement;
+    const was =
+      !!panelRef.current?.contains(active) ||
+      (focusInside.current && (!active || active === document.body));
+    focusInside.current = false;
+    if (was) toggleRef.current?.focus();
+  }, [hidden]);
+  const solLink = (dir: "prev" | "next") => {
+    const target = dir === "prev" ? p.prevSol : p.nextSol;
+    const off = p.byDate || target === undefined;
+    return (
+      <Link
+        class="btn btn-sm"
+        aria-label={dir === "prev" ? "Previous sol" : "Next sol"}
+        aria-disabled={off}
+        tabIndex={off ? -1 : undefined}
+        href={target === undefined ? "#" : p.solHref(target)}
+        onClick={(e) => (off ? e.preventDefault() : p.onStep(e))}
+      >
+        {dir === "prev" ? "‹" : "›"}
+      </Link>
+    );
+  };
+  const filterCount = (p.camera ? 1 : 0) + (p.sampleType ? 1 : 0) + (p.stop ? 1 : 0);
+  const summary = [
+    p.byDate
+      ? p.earthDate || "Earth date"
+      : p.sol
+        ? `Sol ${p.sol}`
+        : p.stop
+          ? null
+          : `Sol ${p.anchorSol ?? p.maxSol}`,
+    p.camera ?? "All cameras",
+    p.sampleType ? `${p.sampleType} frames` : null,
+    p.stop ? stopLabel(p.stop) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
-      {p.stop && (
-        <div class="filter-block" role="group" aria-labelledby="stop-label">
-          <span class="label" id="stop-label">
-            Route stop
+  return (
+    <form
+      class={`card filters${folded ? " filters-folded" : ""}`}
+      aria-label="Photo filters"
+      onSubmit={submit}
+    >
+      {folded && (
+        <div class="filters-bar" data-testid="photos-filters-summary">
+          {solLink("prev")}
+          {solLink("next")}
+          <div class="summary-text">{summary}</div>
+          <button
+            ref={toggleRef}
+            class="btn btn-sm filters-toggle"
+            type="button"
+            aria-expanded={open}
+            aria-controls="photos-filters-panel"
+            onClick={() => setOpen(!open)}
+          >
+            <span>{open ? "Hide filters" : "Filters"}</span>
+            {filterCount > 0 && <span class="badge badge-warn no-dot">{filterCount} active</span>}
+          </button>
+        </div>
+      )}
+      <div
+        ref={panelRef}
+        class="filters-body"
+        id="photos-filters-panel"
+        data-collapsed={String(hidden)}
+      >
+        <div class="when">
+          <div class="field">
+            <span class="label" id="mode-label">
+              Find by
+            </span>
+            <div class="segmented" role="radiogroup" aria-labelledby="mode-label">
+              <input
+                type="radio"
+                name="mode"
+                id="mode-sol"
+                checked={!p.byDate}
+                onChange={() => p.byDate && p.onMode("sol")}
+              />
+              <label for="mode-sol">Sol</label>
+              <input
+                type="radio"
+                name="mode"
+                id="mode-date"
+                checked={p.byDate}
+                onChange={() => !p.byDate && p.onMode("date")}
+              />
+              <label for="mode-date">Earth date</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="sol">Sol</label>
+            <div class="sol-step">
+              {!folded && solLink("prev")}
+              <input
+                id="sol"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={p.maxSol}
+                value={p.byDate ? "" : solText}
+                disabled={p.byDate}
+                aria-describedby="sol-hint"
+                onInput={(e) => setSolText(e.currentTarget.value)}
+              />
+              {!folded && solLink("next")}
+            </div>
+          </div>
+          <div class="field">
+            <label for="earth-date">Earth date (UTC)</label>
+            <input
+              id="earth-date"
+              type="date"
+              value={p.byDate ? dateText : ""}
+              disabled={!p.byDate}
+              onInput={(e) => setDateText(e.currentTarget.value)}
+            />
+          </div>
+          <button class="btn" type="submit">
+            Go
+          </button>
+          <button class="btn btn-primary" type="button" onClick={p.onLatest}>
+            Latest sol
+          </button>
+          <span class="hint" id="sol-hint">
+            Sol and Earth date can’t be combined — pick one.
+          </span>
+        </div>
+
+        <div class="filter-block">
+          <span class="label" id="st-label">
+            Sample type
+          </span>
+          <div class="segmented" role="radiogroup" aria-labelledby="st-label">
+            {[
+              ["", "All"],
+              ...FILTER_SAMPLE_TYPES.map((t) => [t, t[0]!.toUpperCase() + t.slice(1)]),
+            ].map(([value, label]) => (
+              <Fragment key={value}>
+                <input
+                  type="radio"
+                  name="st"
+                  id={`st-${value || "all"}`}
+                  checked={(p.sampleType ?? "") === value}
+                  onChange={() => p.onSample(value || undefined)}
+                />
+                <label for={`st-${value || "all"}`}>{label}</label>
+              </Fragment>
+            ))}
+          </div>
+        </div>
+
+        {p.stop && (
+          <div class="filter-block filter-full" role="group" aria-labelledby="stop-label">
+            <span class="label" id="stop-label">
+              Route stop
+            </span>
+            <div class="chips">
+              <button
+                type="button"
+                class="chip chip-clear"
+                aria-pressed="true"
+                aria-label={`${stopLabel(p.stop)}: clear this filter`}
+                title={stopTitle(p.stop)}
+                onClick={p.onClearStop}
+              >
+                {stopLabel(p.stop)} <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div class="filter-block filter-full" role="group" aria-labelledby="cam-label">
+          <span class="label" id="cam-label">
+            Camera{" "}
+            <span
+              class="muted"
+              style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}
+            >
+              · counts are {p.perSol ? "for this sol" : "across all sols"}
+            </span>
           </span>
           <div class="chips">
             <button
               type="button"
-              class="chip chip-clear"
-              aria-pressed="true"
-              aria-label={`${stopLabel(p.stop)}: clear this filter`}
-              title={stopTitle(p.stop)}
-              onClick={p.onClearStop}
-            >
-              {stopLabel(p.stop)} <span aria-hidden="true">×</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div class="filter-block" role="group" aria-labelledby="cam-label">
-        <span class="label" id="cam-label">
-          Camera{" "}
-          <span class="muted" style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}>
-            · counts are {p.perSol ? "for this sol" : "across all sols"}
-          </span>
-        </span>
-        <div class="chips">
-          <button
-            type="button"
-            class="chip"
-            aria-pressed={!p.camera}
-            onClick={() => p.onCamera(undefined)}
-          >
-            All cameras
-            {p.perSol && p.cameras.length > 0 && (
-              <span class="count">{fmt(solTotal)} on this sol</span>
-            )}
-          </button>
-          {cameraUnlisted && (
-            <button
-              type="button"
               class="chip"
-              aria-pressed="true"
+              aria-pressed={!p.camera}
               onClick={() => p.onCamera(undefined)}
             >
-              <span class="mono">{p.camera}</span>
+              All cameras
+              {p.perSol && p.cameras.length > 0 && (
+                <span class="count">{fmt(solTotal)} on this sol</span>
+              )}
             </button>
+            {cameraUnlisted && (
+              <button
+                type="button"
+                class="chip"
+                aria-pressed="true"
+                onClick={() => p.onCamera(undefined)}
+              >
+                <span class="mono">{p.camera}</span>
+              </button>
+            )}
+            {active.map((c) => chip(c, false))}
+          </div>
+          {other.length > 0 && (
+            <details class="more">
+              <summary>Other cameras ({other.length}, no photos on this sol)</summary>
+              <div class="chips">{other.map((c) => chip(c, true))}</div>
+            </details>
           )}
-          {active.map((c) => chip(c, false))}
-        </div>
-        {other.length > 0 && (
-          <details class="more">
-            <summary>Other cameras ({other.length}, no photos on this sol)</summary>
-            <div class="chips">{other.map((c) => chip(c, true))}</div>
-          </details>
-        )}
-      </div>
-
-      <div class="filter-block">
-        <span class="label" id="st-label">
-          Sample type
-        </span>
-        <div class="segmented" role="radiogroup" aria-labelledby="st-label">
-          {[
-            ["", "All"],
-            ...FILTER_SAMPLE_TYPES.map((t) => [t, t[0]!.toUpperCase() + t.slice(1)]),
-          ].map(([value, label]) => (
-            <Fragment key={value}>
-              <input
-                type="radio"
-                name="st"
-                id={`st-${value || "all"}`}
-                checked={(p.sampleType ?? "") === value}
-                onChange={() => p.onSample(value || undefined)}
-              />
-              <label for={`st-${value || "all"}`}>{label}</label>
-            </Fragment>
-          ))}
         </div>
       </div>
     </form>

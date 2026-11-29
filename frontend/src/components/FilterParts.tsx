@@ -25,7 +25,6 @@ export function RoverChips({ rovers, selected, onToggle }: RoverChipsProps) {
             type="button"
             class="chip"
             aria-pressed={on}
-            aria-label={r.name}
             aria-disabled={last ? "true" : undefined}
             aria-describedby={last ? "rover-last-hint" : undefined}
             title={last ? `${r.name}: at least one rover must stay chosen` : undefined}
@@ -146,7 +145,11 @@ export function CameraPicker(p: CameraPickerProps) {
           aria-controls={listId}
           onClick={() => p.onOpen(!p.open)}
         >
-          {p.open ? "Hide cameras" : "Choose cameras"}
+          {p.open
+            ? "Hide cameras"
+            : p.selected.length
+              ? `Choose cameras (${p.selected.length})`
+              : "Choose cameras"}
         </button>
       </div>
       {!p.open && p.selected.length > 0 && (

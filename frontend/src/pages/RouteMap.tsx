@@ -499,6 +499,13 @@ function RouteMapView({
     );
   };
 
+  // "Show on map" selects the stop, brings the map into the first screen and moves the focus to it.
+  const showOnMap = (i: number) => {
+    select(i, true);
+    mapRef.current?.scrollIntoView?.({ block: "start" });
+    mapRef.current?.focus({ preventScroll: true });
+  };
+
   const zoomBy = (f: number) => {
     const v = viewRef.current;
     const s = sel !== null ? stops[sel] : null;
@@ -729,89 +736,201 @@ function RouteMapView({
 
   return (
     <>
-      <LatestPosition rover={rover} stops={stops} onShow={(i) => select(i, true)} />
-
-      {notes.length > 0 && <div class="banner">{notes}</div>}
-
-      <section class="mp-summary" aria-label="Route summary">
-        <div class="card tile-stat">
-          <div class="k">Stops</div>
-          <div class="v">{fmt(stops.length)}</div>
-          <div class="s">{stops.length ? `sol ${stops[0]!.sol} to ${last!.sol}` : "none yet"}</div>
-        </div>
-        <div class="card tile-stat">
-          <div class="k">Distance (source)</div>
-          <div class="v">{km(last?.dist_total_m)}</div>
-          <div class="s">as reported at the latest stop</div>
-        </div>
-        <div class="card tile-stat">
-          <div class="k">Latest stop</div>
-          <div class="v">{last ? `Sol ${last.sol}` : "—"}</div>
-          <div class="s">{last ? `site ${last.site}, drive ${last.drive}` : ""}</div>
-        </div>
-        <div class="card tile-stat">
-          <div class="k">Updated</div>
-          <div class="v" style={{ fontSize: "var(--fs-md)" }}>
-            {location.updated_at ? location.updated_at.slice(0, 10) : "—"}
-          </div>
-          <div class="s">
-            {location.source_max_sol !== null ? `data through sol ${location.source_max_sol}` : ""}
-          </div>
-        </div>
-      </section>
-
       <div class="mp-layout">
-        <section class="card mp-card" aria-labelledby="map-h">
-          <h2 id="map-h" class="visually-hidden">
-            Route map
-          </h2>
-          <div class="mp-tools" role="toolbar" aria-label="Map controls">
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-label="Zoom out"
-              onClick={() => zoomBy(1 / 1.6)}
+        <div class="mp-main">
+          <section class="card mp-card" aria-labelledby="map-h">
+            <h2 id="map-h" class="visually-hidden">
+              Route map
+            </h2>
+            <div class="mp-tools" role="toolbar" aria-label="Map controls">
+              <button
+                class="btn btn-sm"
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => zoomBy(1 / 1.6)}
+              >
+                −
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => zoomBy(1.6)}
+              >
+                +
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                onClick={() => setView(fitView(bounds, W, H))}
+              >
+                Whole route
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                disabled={!hasRange || rangeEmpty}
+                onClick={() => setView((v) => fitRange(v, inRange))}
+              >
+                Selected range
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                disabled={!last}
+                onClick={() => last && select(stops.length - 1, true)}
+              >
+                Latest stop
+              </button>
+              {hasSamples && (
+                <label class="tgl">
+                  <input
+                    type="checkbox"
+                    checked={showSamples}
+                    onChange={(e) => setShowSamples(e.currentTarget.checked)}
+                  />{" "}
+                  Samples
+                </label>
+              )}
+            </div>
+            <div
+              class="mp-wrap"
+              ref={mapRef}
+              data-testid="route-map-canvas"
+              tabIndex={0}
+              role="group"
+              aria-roledescription="interactive route map"
+              aria-label="Route map. Use left and right arrow keys to step through stops, plus and minus to zoom, Enter to go to the photos button, Escape to clear."
+              aria-describedby="mp-live"
+              onKeyDown={onKeyDown}
             >
-              −
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-label="Zoom in"
-              onClick={() => zoomBy(1.6)}
-            >
-              +
-            </button>
-            <button class="btn btn-sm" type="button" onClick={() => setView(fitView(bounds, W, H))}>
-              Whole route
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              disabled={!hasRange || rangeEmpty}
-              onClick={() => setView((v) => fitRange(v, inRange))}
-            >
-              Selected range
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              disabled={!last}
-              onClick={() => last && select(stops.length - 1, true)}
-            >
-              Latest stop
-            </button>
-            {hasSamples && (
-              <label class="tgl">
-                <input
-                  type="checkbox"
-                  checked={showSamples}
-                  onChange={(e) => setShowSamples(e.currentTarget.checked)}
-                />{" "}
-                Samples
-              </label>
-            )}
-            <div class="mp-legend" role="group" aria-label="Legend">
+              <svg
+                ref={svgRef}
+                class={dragging ? "dragging" : undefined}
+                viewBox={`0 0 ${W} ${H}`}
+                role="img"
+                aria-label={`${rover.name} route with ${stops.length} stops on a latitude and longitude grid`}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerLeave={() => {
+                  if (!drag.current) setHover(null);
+                }}
+              >
+                {grid.map((g) => (
+                  <g key={g.key}>
+                    <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
+                    <text class="g-label" x={g.lx} y={g.ly}>
+                      {g.label}
+                    </text>
+                  </g>
+                ))}
+                <path class="route-base" d={baseD} />
+                {hiD && <path class="route-hi" d={hiD} />}
+                <path class="stops-base" d={dotsBaseD} />
+                {dotsHiD && <path class="stops-hi" d={dotsHiD} />}
+                {hasSamples && showSamples && (
+                  <g class="sample-markers">
+                    {groups.map((g) => {
+                      const [x, y] = project(view, kx, g.lon, g.lat);
+                      if (x < -12 || x > W + 12 || y < -12 || y > H + 12) return null;
+                      return (
+                        <g
+                          key={g.key}
+                          class="smp-g"
+                          data-stop={g.key}
+                          transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}
+                        >
+                          <path class={g.approximate ? "smp smp-apx" : "smp"} d="M0 -9L8 5H-8Z" />
+                          {g.items.length > 1 && (
+                            <text class="smp-n" x="9" y="-3">
+                              {g.items.length}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+                {last && lastPt && (
+                  <>
+                    <g transform={`translate(${lastPt[0].toFixed(1)} ${lastPt[1].toFixed(1)})`}>
+                      <rect
+                        class="latest-mark"
+                        x="-7"
+                        y="-7"
+                        width="14"
+                        height="14"
+                        transform="rotate(45)"
+                      />
+                    </g>
+                    <text
+                      class="latest-label"
+                      x={Math.min(Math.max(lastPt[0] + 14, 4), W - 150)}
+                      y={Math.min(Math.max(lastPt[1] - 12, 14), H - 40)}
+                    >
+                      Latest stop · sol {last.sol}
+                    </text>
+                  </>
+                )}
+                {hover !== null && hover !== sel && stops[hover] && (
+                  <HoverRing view={view} kx={kx} w={stops[hover]!} />
+                )}
+                {selected && <SelRing view={view} kx={kx} w={selected} />}
+                <g>
+                  <path class="scale-line" d={`M14 20V26H${(14 + bar.px).toFixed(1)}V20`} />
+                  <text class="scale-text" x="14" y="40">
+                    {scaleLabel(bar.km)}
+                  </text>
+                </g>
+                <g transform={`translate(${W - 26} 30)`}>
+                  <path d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
+                  <text class="north" x="0" y="22" text-anchor="middle">
+                    N
+                  </text>
+                </g>
+              </svg>
+              {shownStop && tipPos && (
+                <div
+                  class="mp-tip"
+                  role="presentation"
+                  style={{ left: tipPos.left, top: tipPos.top }}
+                >
+                  <strong>Sol {shownStop.sol}</strong>
+                  Site {shownStop.site} · drive {shownStop.drive}
+                  <br />
+                  {latLabel(shownStop.lat)}, {lonLabel(shownStop.lon)}
+                  <br />
+                  Drive {km(shownStop.dist_m)} · total {km(shownStop.dist_total_m)}
+                  {samplesAt(shownStop).map((x) => (
+                    <div key={x.number}>
+                      <span aria-hidden="true">▲ </span>Sample {x.number} — {x.name}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {rangeEmpty && (
+                <div class="mp-overlay top">
+                  <div>
+                    <h2>
+                      No stops in sols {from ?? "first"}–{to ?? "last"}
+                    </h2>
+                    <p class="small muted">
+                      The rover may have stayed put, or the source has not published stops for these
+                      sols yet. This is not an error.
+                    </p>
+                    <button
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      onClick={() => applyRange(null, null)}
+                    >
+                      Clear range
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
               <span>
                 <i class="lg-route" />
                 Route
@@ -843,161 +962,55 @@ function RouteMapView({
                 </span>
               )}
             </div>
-          </div>
-          <div
-            class="mp-wrap"
-            ref={mapRef}
-            tabIndex={0}
-            role="group"
-            aria-roledescription="interactive route map"
-            aria-label="Route map. Use left and right arrow keys to step through stops, plus and minus to zoom, Enter to go to the photos button, Escape to clear."
-            aria-describedby="mp-live"
-            onKeyDown={onKeyDown}
-          >
-            <svg
-              ref={svgRef}
-              class={dragging ? "dragging" : undefined}
-              viewBox={`0 0 ${W} ${H}`}
-              role="img"
-              aria-label={`${rover.name} route with ${stops.length} stops on a latitude and longitude grid`}
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerLeave={() => {
-                if (!drag.current) setHover(null);
-              }}
-            >
-              {grid.map((g) => (
-                <g key={g.key}>
-                  <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
-                  <text class="g-label" x={g.lx} y={g.ly}>
-                    {g.label}
-                  </text>
-                </g>
-              ))}
-              <path class="route-base" d={baseD} />
-              {hiD && <path class="route-hi" d={hiD} />}
-              <path class="stops-base" d={dotsBaseD} />
-              {dotsHiD && <path class="stops-hi" d={dotsHiD} />}
-              {hasSamples && showSamples && (
-                <g class="sample-markers">
-                  {groups.map((g) => {
-                    const [x, y] = project(view, kx, g.lon, g.lat);
-                    if (x < -12 || x > W + 12 || y < -12 || y > H + 12) return null;
-                    return (
-                      <g
-                        key={g.key}
-                        class="smp-g"
-                        data-stop={g.key}
-                        transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}
-                      >
-                        <path class={g.approximate ? "smp smp-apx" : "smp"} d="M0 -9L8 5H-8Z" />
-                        {g.items.length > 1 && (
-                          <text class="smp-n" x="9" y="-3">
-                            {g.items.length}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
-              )}
-              {last && lastPt && (
-                <>
-                  <g transform={`translate(${lastPt[0].toFixed(1)} ${lastPt[1].toFixed(1)})`}>
-                    <rect
-                      class="latest-mark"
-                      x="-7"
-                      y="-7"
-                      width="14"
-                      height="14"
-                      transform="rotate(45)"
-                    />
-                  </g>
-                  <text
-                    class="latest-label"
-                    x={Math.min(Math.max(lastPt[0] + 14, 4), W - 150)}
-                    y={Math.min(Math.max(lastPt[1] - 12, 14), H - 40)}
-                  >
-                    Latest stop · sol {last.sol}
-                  </text>
-                </>
-              )}
-              {hover !== null && hover !== sel && stops[hover] && (
-                <HoverRing view={view} kx={kx} w={stops[hover]!} />
-              )}
-              {selected && <SelRing view={view} kx={kx} w={selected} />}
-              <g>
-                <path class="scale-line" d={`M14 20V26H${(14 + bar.px).toFixed(1)}V20`} />
-                <text class="scale-text" x="14" y="40">
-                  {scaleLabel(bar.km)}
-                </text>
-              </g>
-              <g transform={`translate(${W - 26} 30)`}>
-                <path d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
-                <text class="north" x="0" y="22" text-anchor="middle">
-                  N
-                </text>
-              </g>
-            </svg>
-            {shownStop && tipPos && (
-              <div
-                class="mp-tip"
-                role="presentation"
-                style={{ left: tipPos.left, top: tipPos.top }}
-              >
-                <strong>Sol {shownStop.sol}</strong>
-                Site {shownStop.site} · drive {shownStop.drive}
-                <br />
-                {latLabel(shownStop.lat)}, {lonLabel(shownStop.lon)}
-                <br />
-                Drive {km(shownStop.dist_m)} · total {km(shownStop.dist_total_m)}
-                {samplesAt(shownStop).map((x) => (
-                  <div key={x.number}>
-                    <span aria-hidden="true">▲ </span>Sample {x.number} — {x.name}
-                  </div>
-                ))}
-              </div>
-            )}
-            {rangeEmpty && (
-              <div class="mp-overlay top">
-                <div>
-                  <h2>
-                    No stops in sols {from ?? "first"}–{to ?? "last"}
-                  </h2>
-                  <p class="small muted">
-                    The rover may have stayed put, or the source has not published stops for these
-                    sols yet. This is not an error.
-                  </p>
-                  <button
-                    class="btn btn-primary btn-sm"
-                    type="button"
-                    onClick={() => applyRange(null, null)}
-                  >
-                    Clear range
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-          <div class="mp-foot">
-            <span id="mp-live" aria-live="polite">
-              {live || " "}
-            </span>
-            <span class="spacer" />
-            {hasSamples && showSamples && (
-              <span id="smp-foot">
-                ▲ {placed} sample{placed === 1 ? "" : "s"} shown at {groups.length} stop
-                {groups.length === 1 ? "" : "s"}
-                {samples!.length > placed &&
-                  `; ${samples!.length - placed} not placed (no sol on the NASA page, or no stop yet)`}
-                .
+            <div class="mp-foot">
+              <span id="mp-live" aria-live="polite">
+                {live || " "}
               </span>
-            )}
-            <span>Plain background: no imagery. Drag to pan, Ctrl + wheel to zoom.</span>
-            <span>Positions: JPL MMGIS map layers.</span>
-          </div>
-        </section>
+              <span class="spacer" />
+              {hasSamples && showSamples && (
+                <span id="smp-foot">
+                  ▲ {placed} sample{placed === 1 ? "" : "s"} shown at {groups.length} stop
+                  {groups.length === 1 ? "" : "s"}
+                  {samples!.length > placed &&
+                    `; ${samples!.length - placed} not placed (no sol on the NASA page, or no stop yet)`}
+                  .
+                </span>
+              )}
+              <span>Plain background: no imagery. Drag to pan, Ctrl + wheel to zoom.</span>
+              <span>Positions: JPL MMGIS map layers.</span>
+            </div>
+          </section>
+
+          <LatestPosition rover={rover} stops={stops} onShow={showOnMap} />
+
+          {notes.length > 0 && <div class="banner">{notes}</div>}
+
+          <section class="mp-summary" aria-label="Route summary">
+            <div class="card tile-stat">
+              <div class="k">Stops</div>
+              <div class="v">{fmt(stops.length)}</div>
+              <div class="s">
+                {stops.length ? `sol ${stops[0]!.sol} to ${last!.sol}` : "none yet"}
+              </div>
+            </div>
+            <div class="card tile-stat">
+              <div class="k">Distance (source)</div>
+              <div class="v">{km(last?.dist_total_m)}</div>
+              <div class="s">as reported at the latest stop</div>
+            </div>
+            <div class="card tile-stat">
+              <div class="k">Updated</div>
+              <div class="v" style={{ fontSize: "var(--fs-md)" }}>
+                {location.updated_at ? location.updated_at.slice(0, 10) : "—"}
+              </div>
+              <div class="s">
+                {location.source_max_sol !== null
+                  ? `data through sol ${location.source_max_sol}`
+                  : ""}
+              </div>
+            </div>
+          </section>
+        </div>
 
         <aside class="mp-side" aria-label="Filters and details">
           <form class="card panel" noValidate aria-labelledby="rng-h" onSubmit={onSubmit}>

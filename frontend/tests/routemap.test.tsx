@@ -82,7 +82,8 @@ describe("Route map page", () => {
     const summary = await screen.findByRole("region", { name: "Route summary" });
     expect(summary.textContent).toContain("sol 10 to 40");
     expect(summary.textContent).toContain("33.9 km"); // km only
-    expect(summary.textContent).toContain("Sol 40");
+    // the latest stop is the card `Latest position` now, not a tile of the summary (first-screen AC-5)
+    expect(summary.textContent).not.toContain("Latest stop");
     // the route and the stops come from the API only: no map tiles or other hosts
     for (const c of m.calls) expect(c.pathname.startsWith("/api/v2/")).toBe(true);
     expect(m.calls.filter((c) => c.pathname.endsWith("/traverse"))).toHaveLength(1);

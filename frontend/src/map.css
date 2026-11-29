@@ -442,3 +442,24 @@ input[aria-invalid="true"] {
 .mp-card .smp-g {
   pointer-events: none;
 }
+
+/* First screen: the map comes first; latest position, notes and totals stand under it. */
+.mp-main {
+  min-width: 0;
+}
+.mp-main > .mp-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+@media (max-width: 559px) {
+  .mp-main > .mp-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The legend stands under the canvas, so the map starts higher. */
+.mp-legend-foot {
+  margin-left: 0;
+  padding: var(--s2) var(--s3);
+  border-top: 1px solid var(--border);
+}

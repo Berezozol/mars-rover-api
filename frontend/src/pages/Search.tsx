@@ -94,7 +94,7 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
   const [open, setOpen] = useState(wide);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const [pickerOpen, setPickerOpen] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const chosenRovers = rovers.filter((r) => draft.rovers.includes(r.id));
   const toggleRover = (id: string) => setDraft(toggleRoverDraft(draft, id, cams.lists, setDraft));
   const toggleCamera = (code: string) =>
@@ -127,6 +127,7 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
       return;
     }
     const url = `/search${toSearchString({ ...draft, page: 1 }, allIds)}`;
+    scrollAfterSubmit.current = true;
     if (!wide) setOpen(false);
     if (url === `${pathname}${search}`) retry();
     else navigate(url);
@@ -142,6 +143,17 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
 
   useRestoreScroll(result.status === "ok");
   const resultsRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // Set by the form only: the first visit, the pager and "Back" keep their own scrolling.
+  const scrollAfterSubmit = useRef(false);
+  useEffect(() => {
+    if (!scrollAfterSubmit.current) return;
+    if (result.status === "ok") {
+      scrollAfterSubmit.current = false;
+      resultsRef.current?.scrollIntoView?.({ block: "start" });
+      titleRef.current?.focus({ preventScroll: true });
+    } else if (result.status === "error") scrollAfterSubmit.current = false;
+  }, [result.status]);
   const firstPage = useRef(true);
   useEffect(() => {
     if (firstPage.current) {
@@ -458,7 +470,9 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
         data-testid="search-results"
       >
         <div class="result-head">
-          <h2 id="search-result-title">Results</h2>
+          <h2 id="search-result-title" ref={titleRef} tabIndex={-1}>
+            Results
+          </h2>
           <span class="muted small" role="status">
             {result.status === "loading" && "Searching…"}
             {result.status === "ok" && summary(result.data)}
