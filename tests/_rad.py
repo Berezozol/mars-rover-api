@@ -30,6 +30,7 @@ import respx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.mars_time import SOL_S
 from app.services.rad_sync import RAD_HOURLY_REVISION
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "upstream" / "rad"
@@ -40,7 +41,7 @@ BASE_URL = f"https://{HOST}{PREFIX}"
 CHECKSUMS = "CHECKSUMS.TXT"
 TIMING = "DOCUMENT/TIMING_ERRORS.TXT"
 LOCK_KEY = 7_250_004
-SOL_SECONDS = 88_775.244
+SOL_SECONDS = SOL_S
 CREDIT_RAD = "MSL RAD (SwRI) / NASA PDS Planetary Plasma Interactions Node, MSL-M-RAD-3-RDR-V1.0"
 
 Factory = async_sessionmaker[AsyncSession]

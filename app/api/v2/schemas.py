@@ -15,6 +15,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.v2.params import MAX_SOL
+from app.core.mars_time import SOL_S
 from app.db.models import ApiKey, IngenuityFlight, Photo, RoverSample, SolSummary, SyncRun
 from app.services import v2
 from app.services.admin import RunPage
@@ -30,7 +31,6 @@ from app.services.locations import LocationData, PhotoLocation, TraverseData
 from app.services.radiation import (
     RAD_CITATION,
     RAD_CREDIT,
-    SOL_SECONDS,
     RadiationData,
     RadiationSolData,
 )
@@ -793,7 +793,7 @@ def radiation_dict(row: Any, source_url: str) -> Json:
         "dose_b_ugy_day": _dose_day(row.dose_b_mean, row.dose_b_min, row.dose_b_max),
         "dose_e_ugy_day": _dose_day(row.dose_e_mean, row.dose_e_min, row.dose_e_max),
         "count_rate_b_per_s": round(row.bu_count / row.live_s, 3),
-        "coverage": round(min(1.0, row.live_s / SOL_SECONDS), 2),
+        "coverage": round(min(1.0, row.live_s / SOL_S), 2),
         "observations": {
             "used": row.n_used,
             "dropped_qc": row.n_dropped_qc,

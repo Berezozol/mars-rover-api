@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.repositories import rad as rad_repo
-from app.services.rad_sync import MIN_LIVE_SECONDS, RAD_LOCK_NAMESPACE
+from app.services.rad_sync import MAX_LIVE_SECONDS, MIN_LIVE_SECONDS, RAD_LOCK_NAMESPACE
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ class _DailyLine(_Line):
     dose_e_min: Float
     dose_e_max: Float
     bu_count: Count
-    live_s: Annotated[float, Field(ge=MIN_LIVE_SECONDS, le=90000, allow_inf_nan=False)]
+    live_s: Annotated[float, Field(ge=MIN_LIVE_SECONDS, allow_inf_nan=False)]
     n_used: Annotated[int, Field(gt=0)]
     n_dropped_qc: Count
     n_dropped_low_rate: Count
@@ -119,16 +119,30 @@ class _DailyLine(_Line):
     hourly_reject: Literal["overlap", "off_sol"] | None
     hourly_dropped: Annotated[int, Field(ge=0, le=32767)]
 
+    @model_validator(mode="after")
+    def _live_within_observations(self) -> "_DailyLine":
+        # Every used observation lasts at most MAX_LIVE_SECONDS (``rad_sync._is_complete``).
+        if self.live_s > self.n_used * MAX_LIVE_SECONDS:
+            raise ValueError("live_s exceeds n_used observations of the maximal live time")
+        return self
+
 
 class _HourlyLine(_Line):
     t: Literal["hourly"]
     sol: Annotated[int, Field(ge=1, le=2**31 - 1)]
     hour: Annotated[int, Field(ge=0, le=23)]
     n_obs: Annotated[int, Field(gt=0, le=32767)]
-    live_s: Annotated[float, Field(ge=MIN_LIVE_SECONDS, le=3698.97 * 1.01, allow_inf_nan=False)]
+    live_s: Annotated[float, Field(ge=MIN_LIVE_SECONDS, allow_inf_nan=False)]
     dose_b_mean: Float
     dose_e_mean: Float
     bu_count: Count
+
+    @model_validator(mode="after")
+    def _live_within_observations(self) -> "_HourlyLine":
+        # Every observation of the hour lasts at most MAX_LIVE_SECONDS (``rad_sync._is_complete``).
+        if self.live_s > self.n_obs * MAX_LIVE_SECONDS:
+            raise ValueError("live_s exceeds n_obs observations of the maximal live time")
+        return self
 
 
 class _DatasetState(_Line):
@@ -258,7 +272,8 @@ def _validate[T: BaseModel](number: int, model: type[T], data: dict[str, Any]) -
     except ValidationError as exc:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
-        raise RadImportError(f"line {number}: invalid {where}: {first['msg']}"[:300]) from exc
+        field = f" {where}" if where else ""
+        raise RadImportError(f"line {number}: invalid{field}: {first['msg']}"[:300]) from exc
 
 
 def parse_export(path: Path, limit: int) -> _Export:

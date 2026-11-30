@@ -15,6 +15,8 @@ _MSD_EPOCH_JD = 2451549.5
 _MSD_AT_EPOCH = 44796.0
 _MSD_OFFSET = 0.0009626
 _SOL_IN_DAYS = 1.0274912517
+# A sol in SI seconds (88 775.244 s).
+SOL_S = _SOL_IN_DAYS * 86400.0
 # An hour of LMST in SI seconds (a sol of 88 775.244 s over 24).
 HOUR_LIVE_S = 3698.97
 # TT = UTC + 32.184 s + the leap seconds (TAI - UTC) in force from the given date.

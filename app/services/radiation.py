@@ -22,8 +22,6 @@ from app.repositories import rad as rad_repo
 from app.services.rover_lookup import find_rover
 
 RAD_ROVER = "curiosity"
-# Length of a sol in seconds: ``coverage`` is the live time over it.
-SOL_SECONDS = 88_775.244
 RAD_CREDIT = "MSL RAD (SwRI) / NASA PDS Planetary Plasma Interactions Node, MSL-M-RAD-3-RDR-V1.0"
 RAD_CITATION = (
     "J. Peterson, S. Rafkin, C. Zeitlin, B. Ehresmann, E. Weigle, S. Jeffers, and "

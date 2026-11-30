@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest
 import respx
 from sqlalchemy import text
 
+from app.services.rad_sync import MAX_LIVE_SECONDS, OVERLAP_TOLERANCE_S
 from tests._rad import (
     F_4842,
     F_4843,
@@ -17,11 +19,17 @@ from tests._rad import (
     Factory,
     RadHost,
     fixture_host,
+    obs_block,
     rad_daily,
     rad_dataset,
+    rad_file,
     rad_files,
     rad_hourly,
     run_rad,
+    synthetic_host,
+    synthetic_name,
+    synthetic_path,
+    utc_text,
     wipe_rad,
 )
 from tests.integration.test_rad_transfer import read_export, write_export
@@ -215,6 +223,162 @@ async def test_import_review_bounds_exit_2_and_change_nothing_ac46(
     bad = write_export(tmp_path / "bad.gz", lines)
 
     assert await run_rad("import", "--input", str(bad)) == 2
+    assert await snapshot4(clean_db) == before
+
+
+def long_hour_file(lines: list[dict[str, Any]], tmp_path: Path, n_obs: int, live_s: float) -> Path:
+    """Rewrite the exported hour of sol 4843 to `n_obs` / `live_s`, keeping n_used consistent."""
+    hour = by_kind(lines, "hourly")[0]
+    daily = next(d for d in by_kind(lines, "daily") if d["sol"] == 4843)
+    daily["n_used"] += n_obs - hour["n_obs"]
+    hour["n_obs"], hour["live_s"] = n_obs, live_s
+    return write_export(tmp_path / "long.gz", lines)
+
+
+@pytest.mark.parametrize(
+    ("n_obs", "live_s"),
+    [(4, 3840.0), (2, 7264.0)],
+    ids=["four-observations-3840s", "two-observations-7264s"],
+)
+async def test_import_hour_with_live_time_above_the_hour_length_is_accepted(
+    host: RadHost, clean_db: Factory, tmp_path: Path, n_obs: int, live_s: float
+) -> None:
+    """Regression: an observation belongs to the hour of its middle, so an hour may hold more
+    live time than the 3698.97 s of the Martian hour; `rad import` must not refuse it."""
+    lines, _ = await export_lines(tmp_path)
+    bad = long_hour_file(lines, tmp_path, n_obs, live_s)
+    await wipe_rad(clean_db)
+
+    assert await run_rad("import", "--input", str(bad)) == 0
+
+    (stored,) = await rad_hourly(clean_db)
+    assert (stored["sol"], stored["n_obs"], stored["live_s"]) == (4843, n_obs, live_s)
+
+
+@pytest.mark.parametrize(
+    ("n_obs", "live_s"),
+    [(1, 7300.0), (2, 14_500.0)],
+    ids=["one-observation-7300s", "two-observations-14500s"],
+)
+async def test_import_hour_above_n_obs_times_max_live_exits_2_with_line_number_and_changes_nothing(
+    host: RadHost,
+    clean_db: Factory,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    n_obs: int,
+    live_s: float,
+) -> None:
+    """The upper bound is an invariant: live_s <= n_obs * MAX_LIVE_SECONDS."""
+    assert live_s > n_obs * MAX_LIVE_SECONDS
+    lines, _ = await export_lines(tmp_path)
+    before = await snapshot4(clean_db)
+    number = next(i for i, line in enumerate(lines, start=1) if line["t"] == "hourly")
+    bad = long_hour_file(lines, tmp_path, n_obs, live_s)
+    capsys.readouterr()
+
+    assert await run_rad("import", "--input", str(bad)) == 2
+
+    assert f"line {number}" in capsys.readouterr().err
+    assert await snapshot4(clean_db) == before
+
+
+async def test_four_long_observations_in_one_hour_survive_sync_export_import(
+    upstream_router: respx.MockRouter,
+    events: list[tuple[str, Any]],
+    clean_db: Factory,
+    tmp_path: Path,
+) -> None:
+    """End to end: 4 observations of 960 s with middles in hour 0 -> live_s 3840 > 3698.97 ->
+    export -> import into an empty database -> the same hour row."""
+    base = datetime(2026, 3, 21, 17, 18, 0, tzinfo=UTC)  # LMST about 00:06 of sol 4843
+    starts = [-150, 820, 1790, 2760]  # 970 s apart: no overlap, all middles in hour 0
+    blocks = [
+        obs_block(i * 2, live=960, utc=utc_text(base + timedelta(seconds=s)))
+        for i, s in enumerate(starts)
+    ]
+    body = rad_file(4843, blocks, start_time=utc_text(base + timedelta(seconds=starts[0])))
+    path = synthetic_path(synthetic_name(4843))
+    synthetic_host(upstream_router, events, {path: body})
+    assert await run_rad("sync", "--from-sol", "4843", "--to-sol", "4843") == 0
+    (hour,) = await rad_hourly(clean_db, 4843)
+    assert (hour["hour"], hour["n_obs"], hour["live_s"]) == (0, 4, 3840.0)
+    before = await snapshot4(clean_db)
+    out = tmp_path / "rad.jsonl.gz"
+    assert await run_rad("export", "--output", str(out)) == 0
+    await wipe_rad(clean_db)
+
+    assert await run_rad("import", "--input", str(out)) == 0
+
+    assert (await snapshot4(clean_db))[:3] == before[:3]
+    assert await rad_hourly(clean_db, 4843) == [hour]
+
+
+async def test_observations_overlapping_within_the_tolerance_survive_sync_export_import(
+    upstream_router: respx.MockRouter,
+    events: list[tuple[str, Any]],
+    clean_db: Factory,
+    tmp_path: Path,
+) -> None:
+    """End to end: 4 observations of 960 s starting 920 s apart (overlap 40 s <= tolerance)
+    are all kept by sync; export -> import into an empty database gives equal rows."""
+    base = datetime(2026, 3, 21, 17, 18, 0, tzinfo=UTC)
+    starts = [-150, 770, 1690, 2610]
+    assert 960 - (starts[1] - starts[0]) <= OVERLAP_TOLERANCE_S
+    blocks = [
+        obs_block(i * 2, live=960, utc=utc_text(base + timedelta(seconds=s)))
+        for i, s in enumerate(starts)
+    ]
+    body = rad_file(4843, blocks, start_time=utc_text(base + timedelta(seconds=starts[0])))
+    path = synthetic_path(synthetic_name(4843))
+    synthetic_host(upstream_router, events, {path: body})
+    assert await run_rad("sync", "--from-sol", "4843", "--to-sol", "4843") == 0
+    (hour,) = await rad_hourly(clean_db, 4843)
+    assert (hour["n_obs"], hour["live_s"]) == (4, 3840.0)
+    before = await snapshot4(clean_db)
+    out = tmp_path / "rad.jsonl.gz"
+    assert await run_rad("export", "--output", str(out)) == 0
+    await wipe_rad(clean_db)
+
+    assert await run_rad("import", "--input", str(out)) == 0
+
+    assert (await snapshot4(clean_db))[:3] == before[:3]
+    assert await rad_hourly(clean_db, 4843) == [hour]
+
+
+async def test_import_daily_live_time_above_the_sol_length_is_accepted(
+    host: RadHost, clean_db: Factory, tmp_path: Path
+) -> None:
+    """Regression: the day's live time may exceed 90000 s when n_used is large enough."""
+    lines, _ = await export_lines(tmp_path)
+    daily = next(d for d in by_kind(lines, "daily") if d["sol"] == 4843)
+    extra = 13 - daily["n_used"]  # 13 * 7200 = 93600 >= 91000
+    daily["n_used"] += extra
+    daily["hourly_dropped"] += extra
+    daily["live_s"] = 91_000.0
+    bad = write_export(tmp_path / "long-day.gz", lines)
+    await wipe_rad(clean_db)
+
+    assert await run_rad("import", "--input", str(bad)) == 0
+
+    stored = {d["sol"]: d for d in await rad_daily(clean_db)}
+    assert stored[4843]["live_s"] == 91_000.0
+
+
+async def test_import_daily_live_time_above_n_used_times_max_live_exits_2_and_changes_nothing(
+    host: RadHost, clean_db: Factory, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Invariant: the daily live_s <= n_used * MAX_LIVE_SECONDS (one second above is refused)."""
+    lines, _ = await export_lines(tmp_path)
+    before = await snapshot4(clean_db)
+    number = next(i for i, d in enumerate(lines, start=1) if d["t"] == "daily" and d["sol"] == 4843)
+    n_used = lines[number - 1]["n_used"]  # 3 in this fixture (2 in hours + 1 dropped)
+    lines[number - 1]["live_s"] = n_used * MAX_LIVE_SECONDS + 100
+    bad = write_export(tmp_path / "bad-day.gz", lines)
+    capsys.readouterr()
+
+    assert await run_rad("import", "--input", str(bad)) == 2
+
+    assert f"line {number}" in capsys.readouterr().err
     assert await snapshot4(clean_db) == before
 
 
