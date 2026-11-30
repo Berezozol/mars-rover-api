@@ -471,7 +471,7 @@ def build_record(**overrides: Any) -> Any:
         "taken_at": datetime(2020, 1, 1, 12, 0, tzinfo=UTC),
         "earth_date": date(2020, 1, 1),
         "sample_type": "full",
-        "img_full": f"https://images.example.test/{source_id}.png",
+        "img_full": f"https://images.nasa.gov/{source_id}.png",
         "credit": "NASA/JPL-Caltech",
     }
     values.update(overrides)

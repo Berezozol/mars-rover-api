@@ -265,6 +265,7 @@
 ### `GET /api/v2/photos/{id}/image?size=full|large|medium|small`
 `size` по умолчанию `full`. Ответ `302`, `Location` — URL NASA, `Cache-Control: public, max-age=86400`. Если нужного размера нет — редирект на `full`.
 `404 photo_not_found` · `422` на неверный `size`.
+Адрес снимка берётся только с `https` и хостов NASA (и узла PDS Geosciences для ссылок образцов); если сохранённый адрес не проходит проверку — `502 upstream_error`, `Cache-Control: no-store`.
 
 **Spirit и Opportunity, `size=full` (этап 9a, решение владельца).** Полного JPEG у MER нет — только продукт PDS3 `.img`. Для них ответ — сама картинка, не редирект:
 - сервер скачивает `.img` по `source.link`, разбирает PDS3 (метка, растр; 8 или 16 бит), растягивает яркость по снимку (отсечка 0,5% самых тёмных и 0,5% самых светлых точек, линейно в 0–255) и отдаёт `200 image/jpeg`, качество 90;

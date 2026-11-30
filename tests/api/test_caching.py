@@ -66,7 +66,7 @@ def curiosity_photo(source_id: str, sol: int = 1) -> object:
         sample_type="full",
         taken_at=datetime(2012, 8, 7, 12, 0, tzinfo=UTC),
         earth_date=date(2012, 8, 7),
-        img_full=f"https://images.example.test/{source_id}.JPG",
+        img_full=f"https://images.nasa.gov/{source_id}.JPG",
         credit="NASA/JPL-Caltech/MSSS",
     )
 

@@ -65,7 +65,7 @@ async def dataset(clean_db: Factory) -> dict[str, int]:
                 sample_type="full",
                 taken_at=taken_at,
                 earth_date=taken_at.date(),
-                img_full=f"https://images.example.test/gz-{n:03d}.JPG",
+                img_full=f"https://images.nasa.gov/gz-{n:03d}.JPG",
                 credit="NASA/JPL-Caltech/MSSS",
             )
         )
@@ -257,7 +257,7 @@ async def test_image_redirect_unaffected_by_gzip(
 
     for response in (plain, zipped):
         assert response.status_code == 302
-        assert response.headers["location"] == "https://images.example.test/gz-000.JPG"
+        assert response.headers["location"] == "https://images.nasa.gov/gz-000.JPG"
         assert response.headers["cache-control"] == "public, max-age=86400"
     assert "content-encoding" not in zipped.headers
 

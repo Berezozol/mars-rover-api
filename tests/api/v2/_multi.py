@@ -115,7 +115,7 @@ def record_of(row: Row) -> Any:
         earth_date=row.earth_date,
         site=row.site,
         drive=row.drive,
-        img_full=f"https://images.example.test/{row.source_id}.png",
+        img_full=f"https://images.nasa.gov/{row.source_id}.png",
         credit="NASA/JPL-Caltech",
         extra={},
     )

@@ -279,7 +279,7 @@ def curiosity_records(make_record: MakeRecord) -> list[Any]:
             camera_code=code,
             # Curiosity always serves img_full, even when a large rendition exists.
             img_large=(
-                f"https://images.example.test/{source_id}_large.jpg"
+                f"https://images.nasa.gov/{source_id}_large.jpg"
                 if source_id == "c1-mahli"
                 else None
             ),
@@ -308,12 +308,12 @@ def curiosity_records(make_record: MakeRecord) -> list[Any]:
 def perseverance_records(make_record: MakeRecord) -> list[Any]:
     return [
         make_record(source_id="p-left", sol=100, camera_code="NAVCAM_LEFT",
-                    img_large="https://images.example.test/p-left_1200.jpg",
-                    img_small="https://images.example.test/p-left_320.jpg"),
+                    img_large="https://images.nasa.gov/p-left_1200.jpg",
+                    img_small="https://images.nasa.gov/p-left_320.jpg"),
         make_record(source_id="p-right", sol=100, camera_code="NAVCAM_RIGHT", img_large=None),
         make_record(source_id="p-left-sub", sol=100, camera_code="NAVCAM_LEFT",
                     sample_type="subframe",
-                    img_large="https://images.example.test/p-left-sub_1200.jpg"),
+                    img_large="https://images.nasa.gov/p-left-sub_1200.jpg"),
         make_record(source_id="p-thumb", sol=101, camera_code="NAVCAM_RIGHT",
                     sample_type="thumbnail"),
     ]  # fmt: skip

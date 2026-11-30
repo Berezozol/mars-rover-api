@@ -7,6 +7,8 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.sources.urls import safe_media_url
+
 
 def _project_root() -> Path:
     """The directory containing pyproject.toml above this file (else the package's parent)."""
@@ -257,6 +259,13 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_cache_dir(cls, value: Path) -> Path:
         return value if value.is_absolute() else PROJECT_ROOT / value
+
+    @field_validator("mer_pds_base_url", mode="after")
+    @classmethod
+    def _check_mer_pds_base_url(cls, value: str) -> str:
+        if safe_media_url(value) is None:
+            raise ValueError("MER_PDS_BASE_URL must be an https URL on a NASA host (nasa.gov)")
+        return value
 
     @field_validator("admin_token", mode="after")
     @classmethod

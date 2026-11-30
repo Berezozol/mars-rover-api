@@ -55,10 +55,10 @@ def _records() -> list[Any]:
             taken_at=TAKEN,
             earth_date=TAKEN.date(),
             received_at=TAKEN + timedelta(hours=3, microseconds=1),
-            img_small="https://images.example.test/ser-small.jpg",
-            img_medium="https://images.example.test/ser-medium.jpg",
-            img_large="https://images.example.test/ser-large.jpg",
-            img_full="https://images.example.test/ser-ünï.JPG",
+            img_small="https://images.nasa.gov/ser-small.jpg",
+            img_medium="https://images.nasa.gov/ser-medium.jpg",
+            img_large="https://images.nasa.gov/ser-large.jpg",
+            img_full="https://images.nasa.gov/ser-ünï.JPG",
             title=UNICODE_TITLE,
             caption=UNICODE_CAPTION,
             credit=UNICODE_CREDIT,
@@ -75,7 +75,7 @@ def _records() -> list[Any]:
             sample_type="full",
             taken_at=TAKEN - timedelta(minutes=1),
             earth_date=TAKEN.date(),
-            img_full="https://images.example.test/ser-nulls.JPG",
+            img_full="https://images.nasa.gov/ser-nulls.JPG",
             credit=None,
         ),
     ]
@@ -89,7 +89,7 @@ def _records() -> list[Any]:
                 sample_type="full",
                 taken_at=taken_at,
                 earth_date=taken_at.date(),
-                img_full=f"https://images.example.test/ser-big-{n:03d}.JPG",
+                img_full=f"https://images.nasa.gov/ser-big-{n:03d}.JPG",
                 title=f"Снимок №{n}",
                 credit=UNICODE_CREDIT,
             )
@@ -176,7 +176,7 @@ async def test_v1_photos_values_unicode_and_nulls(
     by_id = {photo["id"]: photo for photo in body["photos"]}
 
     photo = by_id[dataset["ser-full-unicode"]]
-    assert photo["img_src"] == "https://images.example.test/ser-ünï.JPG"
+    assert photo["img_src"] == "https://images.nasa.gov/ser-ünï.JPG"
     assert photo["earth_date"] == "2012-08-07"
     assert photo["sol"] == 1
     assert list(photo["camera"]) == ["id", "name", "rover_id", "full_name"]
@@ -268,10 +268,10 @@ async def test_v2_photos_values_unicode_nulls_and_datetime_format(
     assert full["title"] == UNICODE_TITLE
     assert full["credit"] == UNICODE_CREDIT
     assert full["images"] == {
-        "small": "https://images.example.test/ser-small.jpg",
-        "medium": "https://images.example.test/ser-medium.jpg",
-        "large": "https://images.example.test/ser-large.jpg",
-        "full": "https://images.example.test/ser-ünï.JPG",
+        "small": "https://images.nasa.gov/ser-small.jpg",
+        "medium": "https://images.nasa.gov/ser-medium.jpg",
+        "large": "https://images.nasa.gov/ser-large.jpg",
+        "full": "https://images.nasa.gov/ser-ünï.JPG",
     }
 
     nulls = by_id[dataset["ser-nulls"]]
@@ -281,7 +281,7 @@ async def test_v2_photos_values_unicode_nulls_and_datetime_format(
         "small": None,
         "medium": None,
         "large": None,
-        "full": "https://images.example.test/ser-nulls.JPG",
+        "full": "https://images.nasa.gov/ser-nulls.JPG",
     }
     assert list(nulls["images"]) == ["small", "medium", "large", "full"]
     assert nulls["source"] == {"id": "ser-nulls", "link": None}

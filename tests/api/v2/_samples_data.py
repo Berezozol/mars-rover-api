@@ -50,7 +50,7 @@ def photo(
         earth_date=taken.date(),
         site=site,
         drive=drive,
-        img_full=f"https://images.example.test/{rover}-{sol}-{n}.png",
+        img_full=f"https://images.nasa.gov/{rover}-{sol}-{n}.png",
     )
 
 

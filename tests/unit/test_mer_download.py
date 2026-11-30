@@ -28,7 +28,7 @@ from tests.unit._upstream import FakeClock, make_settings
 
 pytestmark = pytest.mark.unit
 
-BASE = "https://pds.example.test/img/data/mer/"
+BASE = "https://pds.example.nasa.gov/img/data/mer/"
 UA = "mars-rover-api-tests/mer"
 FILES = ("edrindex.lbl", "edrindex.tab")
 

@@ -442,11 +442,11 @@ def _kind(product_id: str) -> str:
 
 
 async def test_adapter_base_url_comes_from_settings() -> None:
-    records = await all_records("spirit", base_url="https://mirror.example.test/mer/")
+    records = await all_records("spirit", base_url="https://mirror.jpl.nasa.gov/mer/")
     record = by_source_id(records)["2N160633049EDNA2K1F0006R0M1"]
 
     assert record.img_full == (
-        "https://mirror.example.test/mer/mer2no_0xxx/browse/sol0386/edr/"
+        "https://mirror.jpl.nasa.gov/mer/mer2no_0xxx/browse/sol0386/edr/"
         "2n160633049edna2k1f0006r0m1.img.jpg"
     )
 

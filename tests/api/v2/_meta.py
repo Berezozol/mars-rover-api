@@ -168,7 +168,7 @@ def record_of(row: MRow) -> Any:
         sample_type="full",
         taken_at=row.taken_at,
         earth_date=row.earth_date,
-        img_full=f"https://images.example.test/{row.source_id}.png",
+        img_full=f"https://images.nasa.gov/{row.source_id}.png",
         credit="NASA/JPL-Caltech",
         extra=row.extra,
     )

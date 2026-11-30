@@ -210,7 +210,7 @@ async def test_feed_group_sol_description_lists_cameras_thumbnails_sol_link_and_
         assert re.search(pattern, html.text), (code, html.text)
     assert card_ids(html) == [world[s] for s in ("A4", "A3", "A2", "A1")]
     assert all(href.startswith(ORIGIN) for href in html.hrefs)
-    assert html.srcs and all(src.startswith("https://images.example.test/") for src in html.srcs)
+    assert html.srcs and all(src.startswith("https://images.nasa.gov/") for src in html.srcs)
     sol_links = [h for h in html.hrefs if urlsplit(h).path == "/rovers/perseverance"]
     assert any(query_of(h).get("sol") == ["2032"] for h in sol_links)
     assert "Credit:" in html.text
@@ -218,7 +218,7 @@ async def test_feed_group_sol_description_lists_cameras_thumbnails_sol_link_and_
     assert "NASA/JPL-Caltech/MSSS" in html.text
     thumbnail = item.find(f"{MEDIA}thumbnail")
     assert thumbnail is not None
-    assert thumbnail.attrib["url"] == "https://images.example.test/A4_320.jpg"
+    assert thumbnail.attrib["url"] == "https://images.nasa.gov/A4_320.jpg"
 
 
 async def test_feed_group_sol_description_uses_the_default_credit_when_source_gave_none(
@@ -251,7 +251,7 @@ async def test_feed_group_sol_thumbnails_are_the_first_photos_of_the_batch(
     assert card_ids(description_html(item)) == [ids[s] for s in big_batch[:6]]
     thumbnail = item.find(f"{MEDIA}thumbnail")
     assert thumbnail is not None
-    assert thumbnail.attrib["url"] == f"https://images.example.test/{big_batch[0]}_320.jpg"
+    assert thumbnail.attrib["url"] == f"https://images.nasa.gov/{big_batch[0]}_320.jpg"
 
 
 # --- group=photo --------------------------------------------------------------------------------
@@ -307,9 +307,9 @@ async def test_feed_group_photo_description_has_preview_caption_and_links(
     assert "10:05" in html.text  # taken_at, UTC
     assert "Full image (NASA)" in html.text
     assert "Raw image page" in html.text
-    assert "https://images.example.test/A2.png" in html.hrefs
+    assert "https://images.nasa.gov/A2.png" in html.hrefs
     assert "https://mars.nasa.gov/raw/A2" in html.hrefs
-    assert any(src.startswith("https://images.example.test/A2") for src in html.srcs)
+    assert any(src.startswith("https://images.nasa.gov/A2") for src in html.srcs)
     assert "Credit: NASA/JPL-Caltech/MSSS" in html.text
 
 
@@ -322,13 +322,13 @@ async def test_feed_group_photo_media_elements_describe_the_image(
 
     content = with_size.find(f"{MEDIA}content")
     assert content is not None
-    assert content.attrib["url"] == "https://images.example.test/A1.png"
+    assert content.attrib["url"] == "https://images.nasa.gov/A1.png"
     assert content.attrib["medium"] == "image"
     assert content.attrib["width"] == "1648"
     assert content.attrib["height"] == "1200"
     thumbnail = with_size.find(f"{MEDIA}thumbnail")
     assert thumbnail is not None
-    assert thumbnail.attrib["url"] == "https://images.example.test/A1_320.jpg"
+    assert thumbnail.attrib["url"] == "https://images.nasa.gov/A1_320.jpg"
     assert child_text(with_size, f"{MEDIA}credit") == "NASA/JPL-Caltech/LANL"
     unsized = without_size.find(f"{MEDIA}content")
     assert unsized is not None

@@ -106,7 +106,7 @@ async def world(clean_db: Factory) -> dict[str, int]:
             earth_date=_taken(2031).date(),
             site=site,
             drive=drive,
-            img_full=f"https://images.example.test/{sid}.png",
+            img_full=f"https://images.nasa.gov/{sid}.png",
         )
         for sid, (site, drive) in P_PHOTOS.items()
     ]
@@ -120,7 +120,7 @@ async def world(clean_db: Factory) -> dict[str, int]:
             earth_date=_taken(sol, minutes).date(),
             site=site,
             drive=drive,
-            img_full=f"https://images.example.test/{sid}.jpg",
+            img_full=f"https://images.nasa.gov/{sid}.jpg",
         )
         for sid, (sol, camera, site, drive, minutes) in C_PHOTOS.items()
     ]

@@ -84,9 +84,9 @@ def _heli(source_id: str, sol: int, camera: str, minute: int, **overrides: Any) 
         "site": None,
         "drive": None,
         "source_link": f"https://mars.nasa.gov/mars2020/multimedia/raw-images/{source_id}",
-        "img_small": f"https://images.example.test/{source_id}_320.jpg",
-        "img_medium": f"https://images.example.test/{source_id}_800.jpg",
-        "img_large": f"https://images.example.test/{source_id}_1200.jpg",
+        "img_small": f"https://images.nasa.gov/{source_id}_320.jpg",
+        "img_medium": f"https://images.nasa.gov/{source_id}_800.jpg",
+        "img_large": f"https://images.nasa.gov/{source_id}_1200.jpg",
     }
     values.update(overrides)
     return build_record(**values)
@@ -237,9 +237,9 @@ async def test_ingenuity_photos_of_a_flight_sol_list_in_contract_order_with_fram
     assert (sub["width"], sub["height"]) == (None, None)
     assert full["credit"] == HELI_CREDIT
     assert full["images"] == {
-        "small": "https://images.example.test/h58-nav-full_320.jpg",
-        "medium": "https://images.example.test/h58-nav-full_800.jpg",
-        "large": "https://images.example.test/h58-nav-full_1200.jpg",
+        "small": "https://images.nasa.gov/h58-nav-full_320.jpg",
+        "medium": "https://images.nasa.gov/h58-nav-full_800.jpg",
+        "large": "https://images.nasa.gov/h58-nav-full_1200.jpg",
         "full": full["img_src"],
     }
     assert [i["id"] for i in body["items"]] == [

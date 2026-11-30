@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Protocol, Self
 
+from app.sources.urls import safe_media_url
+
 logger = logging.getLogger(__name__)
 
 
@@ -138,14 +140,41 @@ class SourceAdapter(Protocol):
         ...
 
 
+URL_FIELDS = ("img_full", "img_small", "img_medium", "img_large", "source_link")
 REQUIRED_FIELDS = ("source_id", "sol", "camera_code", "taken_at", "sample_type", "img_full")
 
 
+def _check_urls(fields: dict[str, Any], *, label: str) -> tuple[dict[str, Any], list[str]]:
+    """``fields`` with every disallowed URL set to None, and the names of those fields."""
+    checked = dict(fields)
+    rejected: list[str] = []
+    for name in URL_FIELDS:
+        value = checked.get(name)
+        if value is not None and safe_media_url(value) is None:
+            checked[name] = None
+            rejected.append(name)
+    if rejected:
+        logger.warning(
+            "Upstream image %s: dropped disallowed URL in %s", label, ", ".join(rejected)
+        )
+    return checked, rejected
+
+
 def build_record(fields: dict[str, Any], *, label: str) -> PhotoRecord | None:
-    """Create a record from parsed fields; None with a warning if a required one is missing."""
+    """Create a record from parsed fields; None with a warning if a required one is missing.
+
+    URLs outside the allow-list (``safe_media_url``) become None before the required-field
+    check, so a disallowed ``img_full`` skips the record like a missing one.
+    """
     missing = [name for name in REQUIRED_FIELDS if fields.get(name) is None]
-    if missing:
-        logger.warning("Skipping upstream image %s: missing %s", label, ", ".join(missing))
+    fields, rejected = _check_urls(fields, label=label)
+    if missing or "img_full" in rejected:
+        parts = []
+        if missing:
+            parts.append(f"missing required {', '.join(missing)}")
+        if rejected:
+            parts.append(f"disallowed URL in {', '.join(rejected)}")
+        logger.warning("Skipping upstream image %s: %s", label, "; ".join(parts))
         return None
     return PhotoRecord(earth_date=fields["taken_at"].date(), **fields)
 

@@ -5,6 +5,7 @@ codes. Parameters arrive already typed and range-checked by the router; this mod
 what needs the database (rover, camera codes) and combinations of parameters.
 """
 
+import logging
 import math
 import re
 from collections.abc import AsyncIterator, Sequence
@@ -24,6 +25,7 @@ from app.core.errors import (
     NotFoundError,
     PhotoNotFound,
     RoverNotFound,
+    UpstreamUnavailable,
     ValidationAppError,
 )
 from app.core.overload import HeavyQueryGate
@@ -40,6 +42,9 @@ from app.sources.locations import LOCATION_MISSIONS
 from app.sources.photo_meta import LocalTime, MastAngles
 from app.sources.registry import SYNCABLE_ROVERS
 from app.sources.samples import SAMPLES_ROVER
+from app.sources.urls import safe_media_url
+
+logger = logging.getLogger(__name__)
 
 # Values for the ``sample_type`` filter; other source values are only visible unfiltered.
 SAMPLE_TYPES: tuple[str, ...] = ("full", "subframe", "downsampled")
@@ -460,12 +465,15 @@ async def resolve_image(session: AsyncSession, photo_id: int, size: str) -> Imag
     The size is checked before the database; ids out of range → ``PhotoNotFound``.
     Spirit/Opportunity: ``small`` is the stored preview, every other size is converted from
     the PDS3 product (``source_link``).
+
+    Only URLs passing ``safe_media_url`` are returned: a disallowed size falls back to the
+    full image, a disallowed full image raises ``UpstreamUnavailable`` (502).
     """
     wanted = _image_size(size)
     photo = await get_photo(session, photo_id)
     if photo.rover_id in MER_ROVERS:
         if wanted == "small" and photo.img_full:
-            return ImageTarget(redirect_url=photo.img_small or photo.img_full)
+            return ImageTarget(redirect_url=_allowed_image(photo, photo.img_small))
         if photo.source_link:
             return ImageTarget(convert=photo)
     by_size = {
@@ -474,7 +482,19 @@ async def resolve_image(session: AsyncSession, photo_id: int, size: str) -> Imag
         "medium": photo.img_medium,
         "small": photo.img_small,
     }
-    return ImageTarget(redirect_url=by_size[wanted] or photo.img_full)
+    return ImageTarget(redirect_url=_allowed_image(photo, by_size[wanted]))
+
+
+def _allowed_image(photo: Photo, preferred: str | None) -> str:
+    """``preferred`` if allowed, else the full image URL; 502 if neither is allowed."""
+    url = safe_media_url(preferred)
+    if url is not None:
+        return url
+    full = safe_media_url(photo.img_full)
+    if full is None:
+        logger.warning("Photo %d: stored image URL is not allowed, answering 502", photo.id)
+        raise UpstreamUnavailable
+    return full
 
 
 async def get_manifest(

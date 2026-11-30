@@ -352,7 +352,7 @@ async def test_site_range_with_a_camera_list_matches_the_reference(
 
 
 def expected_photo(world: Multi, row: Row) -> dict[str, Any]:
-    url = f"https://images.example.test/{row.source_id}.png"
+    url = f"https://images.nasa.gov/{row.source_id}.png"
     return {
         "id": row.id,
         "rover": row.rover,

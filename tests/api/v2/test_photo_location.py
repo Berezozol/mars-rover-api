@@ -59,7 +59,7 @@ def photo(source_id: str, site: int | None, drive: int | None, *, rover: str = P
         earth_date=date(2026, 11, 6),
         site=site,
         drive=drive,
-        img_full=f"https://images.example.test/{source_id}.png",
+        img_full=f"https://images.nasa.gov/{source_id}.png",
     )
 
 

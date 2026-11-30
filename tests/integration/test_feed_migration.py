@@ -37,7 +37,7 @@ _PHOTO_SQL = text(
     "sample_type, img_full, created_at) VALUES (:rover, "
     "(SELECT id FROM cameras WHERE rover_id = :rover AND code = :camera), :sid, 100, "
     "DATE '2024-01-01', TIMESTAMPTZ '2024-01-01 00:00:00+00', 'full', "
-    "'https://images.example.test/' || :sid || '.png', now() + CAST(:created AS interval))"
+    "'https://images.nasa.gov/' || :sid || '.png', now() + CAST(:created AS interval))"
 )
 _RUN_SQL = text(
     "INSERT INTO sync_runs (rover_id, mode, status, started_at, finished_at) VALUES "

@@ -288,8 +288,8 @@ async def test_photos_perseverance_img_src_is_large_or_full_fallback(
     photos = await get_photos(client, f"{prefix}/rovers/perseverance/photos", sol="100")
 
     assert [photo["img_src"] for photo in photos] == [
-        "https://images.example.test/p-left_1200.jpg",
-        "https://images.example.test/p-right.png",
+        "https://images.nasa.gov/p-left_1200.jpg",
+        "https://images.nasa.gov/p-right.png",
     ]
     assert photos == world.photos(["p-left", "p-right"])
 
@@ -299,7 +299,7 @@ async def test_photos_curiosity_img_src_is_full_even_with_large(
 ) -> None:
     photos = await get_photos(client, f"{prefix}/rovers/curiosity/photos", sol="1", camera="mahli")
 
-    assert [photo["img_src"] for photo in photos] == ["https://images.example.test/c1-mahli.png"]
+    assert [photo["img_src"] for photo in photos] == ["https://images.nasa.gov/c1-mahli.png"]
 
 
 # --- api_key --------------------------------------------------------------------------------

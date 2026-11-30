@@ -64,7 +64,7 @@ def _record(source_id: str) -> Any:
         camera_code=camera,
         taken_at=taken_at,
         earth_date=taken_at.date(),
-        img_full=f"https://images.example.test/{source_id}.jpg",
+        img_full=f"https://images.nasa.gov/{source_id}.jpg",
         credit=CREDITS[rover],
         source_link=(f"https://pds.example.test/{source_id}.img" if mer else None),
     )
@@ -136,8 +136,8 @@ async def test_ac10_item_has_exact_photo_fields(
     assert item["sol"] == 51
     assert item["camera"]["code"] == "MCZ_LEFT"
     assert item["sample_type"] == "full"
-    assert item["img_src"] == "https://images.example.test/p-2.jpg"
-    assert item["images"]["full"] == "https://images.example.test/p-2.jpg"
+    assert item["img_src"] == "https://images.nasa.gov/p-2.jpg"
+    assert item["images"]["full"] == "https://images.nasa.gov/p-2.jpg"
     assert item["credit"] == CREDITS["perseverance"]
     assert item["source"] == {"id": "p-2", "link": None}
     assert "in_sol" not in item and "extra" not in item  # a list Photo, not PhotoDetail
@@ -154,7 +154,7 @@ async def test_ac10_mer_full_image_is_an_absolute_link_to_the_current_host(
     expected = f"http://test{V2}/photos/{photo_id}/image?size=full"
     assert item["images"]["full"] == expected
     assert item["img_src"] == expected
-    assert item["images"]["small"] == f"https://images.example.test/{source_id}.jpg"
+    assert item["images"]["small"] == f"https://images.nasa.gov/{source_id}.jpg"
     assert item["images"]["medium"] is None and item["images"]["large"] is None
 
 

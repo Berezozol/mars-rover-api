@@ -88,3 +88,40 @@ def test_mer_cache_dir_absolute_is_kept(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.setenv("MER_CACHE_DIR", str(target))
 
     assert Path(Settings(_env_file=None).mer_cache_dir).resolve() == target.resolve()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://planetarydata.jpl.nasa.gov/img/data/mer/",
+        "https://evil.example.test/img/data/mer/",
+        "https://planetarydata.jpl.nasa.gov.evil.example.test/img/data/mer/",
+        "https://pds-geosciences.wustl.edu/img/data/mer/",
+    ],
+    ids=["http", "foreign-host", "lookalike-host", "dossier-only-host"],
+)
+def test_mer_pds_base_url_failing_safe_media_url_is_rejected_at_creation(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("MER_PDS_BASE_URL", value)
+
+    with pytest.raises(ValidationError, match="(?i)mer_pds_base_url"):
+        Settings(_env_file=None)
+
+
+def test_mer_pds_base_url_failing_safe_media_url_is_rejected_as_argument() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, mer_pds_base_url="http://planetarydata.jpl.nasa.gov/img/data/mer/")
+
+
+def test_mer_pds_base_url_default_and_nasa_host_are_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("MER_PDS_BASE_URL", raising=False)
+    assert Settings(_env_file=None).mer_pds_base_url.startswith(
+        "https://planetarydata.jpl.nasa.gov/"
+    )
+
+    monkeypatch.setenv("MER_PDS_BASE_URL", "https://mirror.nasa.gov/mer/")
+
+    assert Settings(_env_file=None).mer_pds_base_url == "https://mirror.nasa.gov/mer/"

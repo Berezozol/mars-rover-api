@@ -60,10 +60,10 @@ async def test_upsert_photos_new_records_inserts_rows_with_all_fields(
         earth_date=date(2020, 1, 3),
         received_at=ts(4, 1),
         sample_type="full",
-        img_full="https://images.example.test/full.png",
-        img_small="https://images.example.test/small.jpg",
-        img_medium="https://images.example.test/medium.jpg",
-        img_large="https://images.example.test/large.jpg",
+        img_full="https://images.nasa.gov/full.png",
+        img_small="https://images.nasa.gov/small.jpg",
+        img_medium="https://images.nasa.gov/medium.jpg",
+        img_large="https://images.nasa.gov/large.jpg",
         title="A title",
         caption="A caption",
         credit="NASA/JPL-Caltech",
@@ -87,10 +87,10 @@ async def test_upsert_photos_new_records_inserts_rows_with_all_fields(
     assert row["taken_at"] == ts(3, 4, 5)
     assert row["received_at"] == ts(4, 1)
     assert row["sample_type"] == "full"
-    assert row["img_full"] == "https://images.example.test/full.png"
-    assert row["img_small"] == "https://images.example.test/small.jpg"
-    assert row["img_medium"] == "https://images.example.test/medium.jpg"
-    assert row["img_large"] == "https://images.example.test/large.jpg"
+    assert row["img_full"] == "https://images.nasa.gov/full.png"
+    assert row["img_small"] == "https://images.nasa.gov/small.jpg"
+    assert row["img_medium"] == "https://images.nasa.gov/medium.jpg"
+    assert row["img_large"] == "https://images.nasa.gov/large.jpg"
     assert row["title"] == "A title"
     assert row["caption"] == "A caption"
     assert row["credit"] == "NASA/JPL-Caltech"
@@ -155,8 +155,8 @@ async def test_upsert_photos_changed_fields_updates_row_keeps_id_and_created_at(
         taken_at=ts(2, 0),
         earth_date=date(2020, 1, 2),
         sample_type="full",
-        img_full="https://images.example.test/new.png",
-        img_large="https://images.example.test/new-large.jpg",
+        img_full="https://images.nasa.gov/new.png",
+        img_large="https://images.nasa.gov/new-large.jpg",
         caption="new",
         site=3,
         extra={"k": "v"},
@@ -173,8 +173,8 @@ async def test_upsert_photos_changed_fields_updates_row_keeps_id_and_created_at(
     assert after["taken_at"] == ts(2, 0)
     assert after["earth_date"] == date(2020, 1, 2)
     assert after["sample_type"] == "full"
-    assert after["img_full"] == "https://images.example.test/new.png"
-    assert after["img_large"] == "https://images.example.test/new-large.jpg"
+    assert after["img_full"] == "https://images.nasa.gov/new.png"
+    assert after["img_large"] == "https://images.nasa.gov/new-large.jpg"
     assert after["caption"] == "new"
     assert after["site"] == 3
     assert after["extra"] == {"k": "v"}
@@ -198,7 +198,7 @@ async def test_upsert_photos_identical_data_does_not_rewrite_row(
 async def test_upsert_photos_img_small_none_keeps_the_stored_thumbnail(
     db_session: AsyncSession, make_record: MakeRecord
 ) -> None:
-    thumb = "https://images.example.test/thumb.jpg"
+    thumb = "https://images.nasa.gov/thumb.jpg"
     await photos_repo.upsert_photos(
         db_session, "curiosity", [make_record(source_id="rec-thumb", img_small=thumb)]
     )
@@ -214,7 +214,7 @@ async def test_upsert_photos_img_small_none_keeps_the_stored_thumbnail(
 async def test_upsert_photos_same_img_small_does_not_rewrite_row(
     db_session: AsyncSession, make_record: MakeRecord
 ) -> None:
-    thumb = "https://images.example.test/thumb.jpg"
+    thumb = "https://images.nasa.gov/thumb.jpg"
     record = make_record(source_id="rec-thumb-same", img_small=thumb)
     await photos_repo.upsert_photos(db_session, "curiosity", [record])
     await backdate_timestamps(db_session, "rec-thumb-same")
@@ -235,10 +235,10 @@ async def test_upsert_photos_new_img_small_replaces_the_stored_thumbnail(
     await photos_repo.upsert_photos(
         db_session,
         "curiosity",
-        [make_record(source_id="rec-thumb-new", img_small="https://images.example.test/old.jpg")],
+        [make_record(source_id="rec-thumb-new", img_small="https://images.nasa.gov/old.jpg")],
     )
     await backdate_timestamps(db_session, "rec-thumb-new")
-    new = "https://images.example.test/new.jpg"
+    new = "https://images.nasa.gov/new.jpg"
 
     await photos_repo.upsert_photos(
         db_session, "curiosity", [make_record(source_id="rec-thumb-new", img_small=new)]

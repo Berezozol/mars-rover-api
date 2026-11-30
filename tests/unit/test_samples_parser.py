@@ -216,7 +216,7 @@ def test_quirks_unknown_status_and_type_are_null_with_the_raw_text_kept(
 def test_quirks_javascript_link_is_skipped_and_the_first_https_link_wins(
     quirks: dict[int, dict],
 ) -> None:
-    assert quirks[2]["dossier_url"] == "https://mirror.example.test/doc.pdf#page=2"
+    assert quirks[2]["dossier_url"] == "https://pds-geosciences.wustl.edu/doc.pdf#page=2"
 
 
 def test_quirks_ap_date_sep_abbreviation_and_empty_feature(quirks: dict[int, dict]) -> None:
@@ -385,9 +385,15 @@ def test_parse_na_or_empty_text_cell_is_null(column: int, field: str, cell: str)
     ("cell", "expected"),
     [
         pytest.param(
-            '<a href="https://a.example.test/1.pdf">PDF</a><a href="https://b.example.test/2">x</a>',
-            "https://a.example.test/1.pdf",
+            '<a href="https://pds-geosciences.wustl.edu/1.pdf">PDF</a><a href="https://mars.nasa.gov/2">x</a>',
+            "https://pds-geosciences.wustl.edu/1.pdf",
             id="first-https-wins",
+        ),
+        pytest.param(
+            '<a href="https://evil.example.test/1.pdf">x</a>'
+            '<a href="https://pds-geosciences.wustl.edu/2.pdf">PDF</a>',
+            "https://pds-geosciences.wustl.edu/2.pdf",
+            id="foreign-first-pds-second",
         ),
         pytest.param('<a href="http://a.example.test/1.pdf">PDF</a>', None, id="http-only"),
         pytest.param('<a href="javascript:alert(1)">PDF</a>', None, id="javascript"),

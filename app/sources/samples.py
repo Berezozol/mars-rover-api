@@ -15,6 +15,7 @@ from html.parser import HTMLParser
 
 from app.core.config import Settings
 from app.sources.http import ConditionalBody, UpstreamClient, UpstreamError
+from app.sources.urls import DOSSIER_HOST_SUFFIXES, safe_media_url
 
 logger = logging.getLogger(__name__)
 
@@ -275,9 +276,10 @@ def _parse_height(value: str) -> tuple[float | None, str | None]:
 
 
 def _dossier_url(links: list[str]) -> str | None:
-    """The first https link of the Science Notes cell (others, e.g. javascript:, are ignored)."""
+    """The first link of the Science Notes cell that passes ``safe_media_url`` (https, NASA or PDS
+    Geosciences host); others, e.g. javascript: or foreign hosts, are ignored."""
     for link in links:
-        if link.lower().startswith("https://") and not _SPACES_RE.search(link):
+        if safe_media_url(link, host_suffixes=DOSSIER_HOST_SUFFIXES) is not None:
             return link
     return None
 

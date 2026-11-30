@@ -18,6 +18,7 @@ from app.sources.base import (
 )
 from app.sources.http import PageLimitExceeded, UpstreamClient, UpstreamError
 from app.sources.normalize import clean, compact, parse_datetime_utc, to_int
+from app.sources.urls import safe_media_url
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,9 @@ def parse_thumbnail(raw: Mapping[str, Any]) -> Thumbnail | None:
     url = clean(raw.get("https_url")) or clean(raw.get("url"))
     sol = to_int(raw.get("sol"), field="sol")
     if not isinstance(url, str) or sol is None:
+        return None
+    if safe_media_url(url) is None:
+        logger.warning("Skipping thumbnail %s: disallowed URL", imageid)
         return None
     return Thumbnail(key=match.group(1), url=url, sol=sol, imageid=imageid)
 

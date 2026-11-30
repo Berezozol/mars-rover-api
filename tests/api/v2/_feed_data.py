@@ -67,7 +67,7 @@ def epoch_us(value: datetime) -> int:
 
 
 def img(source_id: str, suffix: str) -> str:
-    return f"https://images.example.test/{source_id}{suffix}"
+    return f"https://images.nasa.gov/{source_id}{suffix}"
 
 
 def record(source_id: str, sol: int, camera: str, taken_at: datetime, **overrides: Any) -> Any:

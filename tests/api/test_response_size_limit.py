@@ -511,7 +511,7 @@ async def seed_curiosity(factory: Factory) -> None:
             sample_type="full",
             taken_at=datetime(2012, 8, 7, 12, index, tzinfo=UTC),
             earth_date=date(2012, 8, 7),
-            img_full=f"https://images.example.test/size-c{index}.JPG",
+            img_full=f"https://images.nasa.gov/size-c{index}.JPG",
             credit="NASA/JPL-Caltech/MSSS",
         )
         for index in (1, 2)

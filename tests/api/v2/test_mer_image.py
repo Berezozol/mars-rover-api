@@ -553,11 +553,11 @@ async def test_image_other_rovers_still_redirect(
         source_id="X1",
         sol=10,
         camera_code="FHAZ" if rover == "curiosity" else "NAVCAM_LEFT",
-        img_full="https://img.example.test/x1-full.png",
-        img_small="https://img.example.test/x1-small.jpg",
-        img_medium="https://img.example.test/x1-medium.jpg",
-        img_large="https://img.example.test/x1-large.jpg",
-        source_link="https://img.example.test/x1.img",
+        img_full="https://images.nasa.gov/x1-full.png",
+        img_small="https://images.nasa.gov/x1-small.jpg",
+        img_medium="https://images.nasa.gov/x1-medium.jpg",
+        img_large="https://images.nasa.gov/x1-large.jpg",
+        source_link="https://images.nasa.gov/x1.img",
     )
     ids = await seed(clean_db, rover, [record])
     expected = {
@@ -629,18 +629,18 @@ async def test_photo_json_of_other_rovers_keeps_stored_urls(
         source_id="X1",
         sol=10,
         camera_code="FHAZ" if rover == "curiosity" else "NAVCAM_LEFT",
-        img_full="https://img.example.test/x1-full.png",
-        img_small="https://img.example.test/x1-small.jpg",
+        img_full="https://images.nasa.gov/x1-full.png",
+        img_small="https://images.nasa.gov/x1-small.jpg",
     )
     ids = await seed(clean_db, rover, [record])
 
     async with api() as client:
         body = (await client.get(f"{V2}/photos/{ids['X1']}")).json()
 
-    assert body["img_src"] == "https://img.example.test/x1-full.png"
+    assert body["img_src"] == "https://images.nasa.gov/x1-full.png"
     assert body["images"] == {
-        "small": "https://img.example.test/x1-small.jpg",
+        "small": "https://images.nasa.gov/x1-small.jpg",
         "medium": None,
         "large": None,
-        "full": "https://img.example.test/x1-full.png",
+        "full": "https://images.nasa.gov/x1-full.png",
     }

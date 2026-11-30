@@ -182,7 +182,7 @@ def iso_z(value: datetime | None) -> str | None:
 
 
 def _img(source_id: str, suffix: str) -> str:
-    return f"https://images.example.test/{source_id}{suffix}"
+    return f"https://images.nasa.gov/{source_id}{suffix}"
 
 
 def _perseverance(source_id: str, **overrides: Any) -> Any:
