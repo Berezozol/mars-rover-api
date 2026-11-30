@@ -29,6 +29,7 @@ DAILY_ROW = (
     "(4843, '2026-03-21', 6.8, 6.7, 6.9, 6.5, 6.4, 6.6, 19450, 2790, 3, 'DATA/x.TXT', now())"
 )
 DATASET_ROW = "INSERT INTO rad_dataset (id, checksums_etag, files_listed) VALUES (1, 'e', 1)"
+CLEAN_RAD = "TRUNCATE rad_daily, rad_files, rad_dataset CASCADE"
 
 
 def test_migration_0017_follows_0016(alembic_cfg: AlembicConfig) -> None:
@@ -59,6 +60,7 @@ def test_migration_0017_downgrade_drops_the_rad_tables_and_upgrade_recreates_the
 def test_migration_0017_roundtrip_on_filled_tables_loses_only_the_rad_data_ac37(
     migrated_db: str, alembic_cfg: AlembicConfig
 ) -> None:
+    asyncio.run(_execute(migrated_db, CLEAN_RAD))
     for sql in (FILE_ROW, DAILY_ROW, DATASET_ROW):
         asyncio.run(_execute(migrated_db, sql))
     try:

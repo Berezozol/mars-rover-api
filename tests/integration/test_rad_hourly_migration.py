@@ -12,7 +12,7 @@ from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 
 from tests.integration.test_migrations_roundtrip import _db_state, _execute, _fetch
-from tests.integration.test_rad_migration import DAILY_ROW, FILE_ROW
+from tests.integration.test_rad_migration import CLEAN_RAD, DAILY_ROW, FILE_ROW
 
 pytestmark = [pytest.mark.integration, pytest.mark.migrations_roundtrip]
 
@@ -47,6 +47,7 @@ def test_migration_0021_roundtrip_drops_only_the_new_objects_ac45(
     migrated_db: str, alembic_cfg: AlembicConfig
 ) -> None:
     """AC-45: downgrade removes `rad_hourly` and the three columns; the daily data survives."""
+    asyncio.run(_execute(migrated_db, CLEAN_RAD))
     asyncio.run(_execute(migrated_db, FILE_ROW))
     asyncio.run(_execute(migrated_db, DAILY_ROW))
     asyncio.run(_execute(migrated_db, HOURLY_ROW))
@@ -77,6 +78,7 @@ def test_migration_0021_roundtrip_drops_only_the_new_objects_ac45(
         count = asyncio.run(_fetch(migrated_db, "SELECT count(*) AS n FROM rad_hourly"))
         assert count[0]["n"] == 0
     finally:
+        asyncio.run(_execute(migrated_db, CLEAN_RAD))
         command.upgrade(alembic_cfg, "head")
 
 

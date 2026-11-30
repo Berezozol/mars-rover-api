@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.integration.test_migrations_roundtrip import _db_state, _execute, _fetch
 from tests.integration.test_weather_migration import (
+    CLEAN_WEATHER,
     DATASET_ROW,
     FILE_ROW,
     WEATHER_TABLES,
@@ -158,6 +159,7 @@ def test_migration_0020_downgrade_drops_only_the_new_columns_ac23(
 def test_migration_0020_upgrade_downgrade_upgrade_is_clean_ac23(
     migrated_db: str, alembic_cfg: AlembicConfig
 ) -> None:
+    asyncio.run(_execute(migrated_db, CLEAN_WEATHER))
     for sql in (daily_insert(1), FILE_ROW, DATASET_ROW):
         asyncio.run(_execute(migrated_db, sql))
     try:
@@ -177,5 +179,5 @@ def test_migration_0020_upgrade_downgrade_upgrade_is_clean_ac23(
                 _execute(migrated_db, "UPDATE weather_hourly SET uv_min_wm2 = 1 WHERE hour = 0")
             )
     finally:
-        asyncio.run(_execute(migrated_db, "DELETE FROM weather_daily"))
+        asyncio.run(_execute(migrated_db, CLEAN_WEATHER))
         command.upgrade(alembic_cfg, "head")

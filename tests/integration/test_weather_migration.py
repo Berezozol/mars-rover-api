@@ -49,6 +49,8 @@ DATASET_ROW = (
     "VALUES ('perseverance', now(), now(), now(), 1)"
 )
 
+CLEAN_WEATHER = "TRUNCATE weather_daily, weather_files, weather_dataset CASCADE"
+
 
 def test_migration_0018_follows_0017(alembic_cfg: AlembicConfig) -> None:
     revision = ScriptDirectory.from_config(alembic_cfg).get_revision("0018")
@@ -133,6 +135,7 @@ def test_migration_0018_downgrade_drops_only_the_weather_tables_ac24(
 def test_migration_0018_roundtrip_on_filled_tables_loses_only_the_weather_data_ac24(
     migrated_db: str, alembic_cfg: AlembicConfig
 ) -> None:
+    asyncio.run(_execute(migrated_db, CLEAN_WEATHER))
     for sql in (daily_insert(1), hourly_insert(0), FILE_ROW, DATASET_ROW):
         asyncio.run(_execute(migrated_db, sql))
     try:
