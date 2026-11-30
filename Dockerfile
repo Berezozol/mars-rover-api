@@ -33,7 +33,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Builder: resolve the locked runtime dependencies into /app/.venv
 # ---------------------------------------------------------------------------
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
+FROM python:3.15.1-slim-trixie@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS builder
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -61,7 +61,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---------------------------------------------------------------------------
 # Runtime: no uv, no build cache, non-root user
 # ---------------------------------------------------------------------------
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
+FROM python:3.15.1-slim-trixie@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS runtime
 
 # FORWARDED_ALLOW_IPS is read by uvicorn for --forwarded-allow-ips;
 # set it to the reverse proxy address in production.
