@@ -48,6 +48,10 @@ class ConfirmDeletionIn(BaseModel):
     token: Token
 
 
+class DeletionPreviewOut(BaseModel):
+    email_masked: str
+
+
 class MailRequestOut(BaseModel):
     status: Literal["accepted"] = "accepted"
     mail_delayed: bool

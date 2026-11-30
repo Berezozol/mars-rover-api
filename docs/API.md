@@ -613,6 +613,13 @@ RSS 2.0-лента новых снимков марсохода — для RSS-�
 #### `POST /api/v2/account/deletion-requests`
 Тело `{"email": "user@example.org"}` — для тех, у кого нет ключа. Ответ, лимиты и ошибки — как у `/keys/requests`; письмо со ссылкой `https://solindex.net/keys/delete#token=…` уходит, только если запись с таким адресом есть.
 
+#### `POST /api/v2/account/deletion-preview`
+Тело `{"token": "TOKEN_FROM_LINK"}`. Показывает, чьи данные удалит ссылка, ничего не удаляя: токен не расходуется, срок его действия не меняется.
+```json
+{"email_masked": "u***@example.org"}
+```
+Маска: первый символ адреса до `@`, затем `***`, затем `@` и домен целиком (`a@example.org` → `a***@example.org`). `200` · `400 invalid_token` (токена нет, он использован или просрочен — как у `/account/deletion-confirm`) · `413` · `415` · `422`.
+
 #### `POST /api/v2/account/deletion-confirm`
 Тело `{"token": "TOKEN_FROM_LINK"}`. Удаляет данные, как `DELETE /api/v2/account`. `204` · `400 invalid_token` · `413` · `415` · `422`.
 

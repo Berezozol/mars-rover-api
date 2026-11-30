@@ -441,6 +441,18 @@ async def lock_request_by_token(
     return (await session.execute(statement)).scalar_one_or_none()
 
 
+async def get_request_by_token(
+    session: AsyncSession, token_hash: bytes, purpose: str
+) -> ApiKeyRequest | None:
+    """Read-only twin of ``lock_request_by_token``: no row lock, nothing is changed."""
+    statement = (
+        select(ApiKeyRequest)
+        .where(ApiKeyRequest.token_hash == token_hash, ApiKeyRequest.purpose == purpose)
+        .execution_options(**FRESH)
+    )
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
 async def delete_requests_of_email(session: AsyncSession, email: str) -> None:
     await session.execute(delete(ApiKeyRequest).where(ApiKeyRequest.email == email))
 

@@ -3736,6 +3736,90 @@
         }
       }
     },
+    "/api/v2/account/deletion-preview": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Preview Deletion",
+        "description": "Whose data a deletion link would delete (masked e-mail); the link is not spent.",
+        "operationId": "preview_deletion_api_v2_account_deletion_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "title": "Token"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "title": "ConfirmDeletionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionPreviewOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "payload_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "unsupported_media_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v2/account/deletion-confirm": {
       "post": {
         "tags": [
@@ -3901,6 +3985,19 @@
           "items"
         ],
         "title": "CamerasResponse"
+      },
+      "DeletionPreviewOut": {
+        "properties": {
+          "email_masked": {
+            "type": "string",
+            "title": "Email Masked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email_masked"
+        ],
+        "title": "DeletionPreviewOut"
       },
       "DoseStats": {
         "properties": {

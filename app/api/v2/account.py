@@ -19,6 +19,7 @@ from app.api.apikeys import (
 from app.api.v2.bodies import body_schema, read_json_body
 from app.api.v2.key_schemas import (
     ConfirmDeletionIn,
+    DeletionPreviewOut,
     MailRequestIn,
     MailRequestOut,
     NewKeyOut,
@@ -143,6 +144,24 @@ async def request_deletion(request: Request, session: Session) -> MailRequestOut
     """Ask for a deletion link by e-mail (for those who lost the key); the answer is the same
     for every valid address."""
     return await queue_mail(request, session, "delete")
+
+
+@deletion_router.post(
+    "/deletion-preview",
+    response_model=DeletionPreviewOut,
+    responses={
+        400: {"model": ErrorResponse, "description": "invalid_token"},
+        413: {"model": ErrorResponse, "description": "payload_too_large"},
+        415: {"model": ErrorResponse, "description": "unsupported_media_type"},
+        422: {"model": ErrorResponse, "description": "validation_error"},
+    },
+    openapi_extra=body_schema(ConfirmDeletionIn),
+)
+async def preview_deletion(request: Request, session: Session) -> DeletionPreviewOut:
+    """Whose data a deletion link would delete (masked e-mail); the link is not spent."""
+    body = await read_json_body(request, ConfirmDeletionIn)
+    masked = await signup_service(request).preview_delete(session, body.token)
+    return DeletionPreviewOut(email_masked=masked)
 
 
 @deletion_router.post(

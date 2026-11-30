@@ -22,6 +22,12 @@ logger = logging.getLogger(__name__)
 _DAY = timedelta(hours=24)
 
 
+def mask_email(email: str) -> str:
+    """``user@example.org`` -> ``u***@example.org``: first character, ``***``, the domain."""
+    local, _, domain = email.rpartition("@")
+    return f"{local[:1]}***@{domain}"
+
+
 @dataclass(frozen=True)
 class RequestOutcome:
     """``queued``: the row is pending (a mail will be sent); else it is stored as skipped."""
@@ -75,18 +81,32 @@ class KeySignupService:
             return account is None or account.status != "blocked"
         return account is not None
 
+    def _is_valid(self, row: ApiKeyRequest | None) -> bool:
+        return (
+            row is not None
+            and row.status == "sent"
+            and row.used_at is None
+            and row.expires_at is not None
+            and row.expires_at > self._clock()
+        )
+
     async def _lock_valid(self, session: AsyncSession, token: str, purpose: str) -> ApiKeyRequest:
         row = await repo.lock_request_by_token(session, hash_token(token), purpose)
-        if (
-            row is None
-            or row.status != "sent"
-            or row.used_at is not None
-            or row.expires_at is None
-            or row.expires_at <= self._clock()
-        ):
+        if row is None or not self._is_valid(row):
             await session.rollback()
             raise InvalidToken()
         return row
+
+    async def preview_delete(self, session: AsyncSession, token: str) -> str:
+        """The masked address a deletion link would delete; changes nothing (no lock, no
+        commit, the link stays valid). ``InvalidToken`` as in ``confirm_delete``."""
+        row = await repo.get_request_by_token(session, hash_token(token), "delete")
+        if row is None or not self._is_valid(row):
+            await session.rollback()
+            raise InvalidToken()
+        email = row.email
+        await session.rollback()
+        return mask_email(email)
 
     async def confirm_key(
         self, session: AsyncSession, token: str, revoke_existing: bool

@@ -19,6 +19,10 @@ export interface CamerasResponse {
   items: CameraOut[];
 }
 
+export interface DeletionPreviewOut {
+  email_masked: string;
+}
+
 export interface DoseStats {
   max: number;
   mean: number;
