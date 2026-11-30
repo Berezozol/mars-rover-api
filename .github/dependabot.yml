@@ -1,4 +1,8 @@
-# Weekly dependency updates: Python (uv), frontend (npm), GitHub Actions and the Docker base image.
+# Weekly dependency updates: Python (uv), frontend (npm), GitHub Actions and the Dockerfile base images.
+# Not covered (update by hand, deploy/README.md "Pin images"): the images in deploy/*/compose.yml
+# (the `docker` ecosystem at / reads only Dockerfiles at /, not compose files under deploy/; the
+# VPS ones are also written as ${VAR:-default}), the postgres service image in
+# .github/workflows/ci.yml and the `# syntax=` line of the Dockerfile.
 version: 2
 updates:
   - package-ecosystem: uv

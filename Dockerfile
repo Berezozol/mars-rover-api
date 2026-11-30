@@ -1,24 +1,24 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # Mars Rover API application image.
 # Build:  docker build -t mars-rover-api .
 # The image never runs migrations on start; run `alembic upgrade head` as a separate step
 # (see deploy/README.md).
 
-# Base images are pinned by tag. To pin by digest, resolve it once (needs network) and append it:
+# Every image here (the syntax frontend above and the FROM lines below) is pinned by the
+# multi-arch index digest, with the readable tag kept. The images are written literally in the
+# FROM lines, so that Dependabot (docker) can read them; to be confirmed on GitHub: Insights ->
+# Dependency graph -> Dependabot. The `# syntax=` line is not read by Dependabot: update it by
+# hand. To update one deliberately, resolve the new digest (needs network, no pull) and change
+# tag and digest together:
 #   docker buildx imagetools inspect python:3.13.18-slim-trixie   # line "Digest: sha256:..."
-#   ARG PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:<digest>
-# (same for the uv and node images). Dependabot (docker) proposes updates of tag and digest.
-ARG PYTHON_IMAGE=python:3.13.18-slim-trixie
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.8
-ARG NODE_IMAGE=node:26.13.1-alpine
-
-FROM ${UV_IMAGE} AS uv
+# The python image appears in two FROM lines (builder, runtime): change both.
+FROM ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 AS uv
 
 # ---------------------------------------------------------------------------
 # Frontend: build the Sol Index UI into /frontend/dist (Node stays in this stage only)
 # ---------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS frontend
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend
 
 WORKDIR /frontend
 
@@ -33,7 +33,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Builder: resolve the locked runtime dependencies into /app/.venv
 # ---------------------------------------------------------------------------
-FROM ${PYTHON_IMAGE} AS builder
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS builder
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -61,7 +61,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---------------------------------------------------------------------------
 # Runtime: no uv, no build cache, non-root user
 # ---------------------------------------------------------------------------
-FROM ${PYTHON_IMAGE} AS runtime
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
 
 # FORWARDED_ALLOW_IPS is read by uvicorn for --forwarded-allow-ips;
 # set it to the reverse proxy address in production.

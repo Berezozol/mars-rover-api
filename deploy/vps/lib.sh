@@ -20,6 +20,61 @@ mars_compose() {
   docker compose -p "$MARS_PROJECT" -f "$COMPOSE_FILE" --project-directory "$MARS_DIR" "$@"
 }
 
+# Checks that every third-party image of the stack is pinned by digest (README, "Pin images").
+# Usage: mars_require_pinned_images [--warn] [compose file]
+#   default file: the live $COMPOSE_FILE; update.sh passes the file of the clone, before it is
+#   copied, and keeps the hard stop (returns 1, so `set -e` / the ERR trap end the update).
+#   --warn: print the problems as a warning and return 0 (restore.sh and the imports use it: a
+#   false stop must never block an emergency restore or an import).
+# Problems: `config` fails (broken compose, missing variable), no image is listed, a service
+# resolves to an image without `@sha256:`. The exception is a service whose image the file
+# itself writes as mars-rover-api:... (app, migrate: built locally). It is decided per
+# service, not by counting lines, so an override such as CADDY_IMAGE=mars-rover-api:<tag> is
+# caught. `--profile '*'` includes the `tools` profile (migrate). APP_TAG is always set when
+# this file is sourced (update.sh exports the tag of its run).
+# Gap: the check sees what compose resolves from this file and .env; a `docker compose up`
+# typed by hand with other -f/-e options is not covered.
+mars_require_pinned_images() {
+  local warn=0
+  if [[ "${1:-}" == "--warn" ]]; then warn=1; shift; fi
+  _mars_pin_problems "$@" && return 0
+  if [[ "$warn" -eq 1 ]]; then
+    echo "WARNING: the pin check failed (above); continuing, this path must not be blocked" >&2
+    return 0
+  fi
+  return 1
+}
+
+# Prints "<service> <image>" for every service with an image, from a compose YAML on stdin
+# (the layout of `docker compose config` and of our compose.yml: services at 2 spaces, image at 4).
+_mars_service_images() {
+  awk '/^services:/{s=1;next} /^[^ #]/{s=0} s&&/^  [^ #]/{n=$1; sub(":","",n)} s&&/^    image:/{v=$2; gsub(/["'"'"']/,"",v); print n, v}'
+}
+
+# Body of the check; every failure is an explicit `return 1` (it may run inside `if`, where
+# `set -e` does not apply).
+_mars_pin_problems() {
+  local file="${1:-$COMPOSE_FILE}" resolved svc img literal bad="" local_svcs
+  resolved="$(docker compose -p "$MARS_PROJECT" -f "$file" --project-directory "$MARS_DIR" \
+    --profile '*' config)" \
+    || { echo "cannot read $file (docker compose config failed, see above)" >&2; return 1; }
+  resolved="$(printf '%s\n' "$resolved" | _mars_service_images)"
+  [[ -n "$resolved" ]] || { echo "docker compose config listed no images for $file" >&2; return 1; }
+  # Services the file itself builds locally: literal `image: mars-rover-api:...`.
+  local_svcs=" $(_mars_service_images <"$file" | awk 'index($2,"mars-rover-api:")==1{printf "%s ", $1}')"
+  while read -r svc img; do
+    [[ "$img" == *"@sha256:"* ]] && continue
+    if [[ "$local_svcs" == *" $svc "* && "$img" == "mars-rover-api:$APP_TAG" ]]; then continue; fi
+    bad+="$svc: $img"$'\n'
+  done <<<"$resolved"
+  if [[ -n "$bad" ]]; then
+    echo "images not pinned by digest (set <tag>@sha256:<digest> in compose.yml or .env; README, \"Pin images\"):" >&2
+    printf '%s' "$bad" >&2
+    return 1
+  fi
+  return 0
+}
+
 # Value of KEY from .env without sourcing the file (no code execution, no quotes handling
 # beyond stripping one pair of surrounding quotes). Prints nothing when unset or commented out.
 env_get() {
@@ -101,6 +156,7 @@ mars_import_dataset() {
     echo "the file is not world-readable (the container runs as uid 10001): chmod 644 $path" >&2
     return 2
   fi
+  mars_require_pinned_images --warn
   log "Import of $path into the $kind data (project $MARS_PROJECT)"
   mars_compose up -d --wait db >/dev/null || { log "FAILED: the db container did not become healthy"; return 4; }
   log "--- $kind status before"

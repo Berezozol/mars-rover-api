@@ -51,6 +51,8 @@ if [[ "$assume_yes" -ne 1 ]]; then
 fi
 
 # The dump must be readable before anything is destroyed.
+# Warn only: an emergency restore must not be blocked by a pin check (README, "Pin images").
+mars_require_pinned_images --warn
 mars_compose up -d --wait db
 mars_compose exec -T db pg_restore --list "$container_path" >/dev/null \
   || { echo "pg_restore --list cannot read $container_path; nothing was changed" >&2; exit 1; }

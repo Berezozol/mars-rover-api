@@ -76,6 +76,9 @@ docker build -t "mars-rover-api:$commit" "$REPO_DIR"
 export APP_TAG="$commit"
 
 step "3/7 compose.yml and Caddyfile -> $MARS_DIR"
+# Third-party images must be pinned by digest: checked on the file of the clone, before it is
+# copied and before anything is started (the app image of this run is the only exception).
+mars_require_pinned_images "$SCRIPT_DIR/compose.yml"
 # cp over the existing file keeps its inode: the Caddyfile is bind-mounted as a single file.
 caddy_changed=0
 cmp -s "$SCRIPT_DIR/Caddyfile" "$MARS_DIR/Caddyfile" 2>/dev/null || caddy_changed=1

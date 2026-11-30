@@ -27,8 +27,8 @@ x-logging: &logging
 
 services:
   db:
-    # Pin the digest on install: set POSTGRES_IMAGE in .env (deploy/README.md, "Pin images").
-    image: ${POSTGRES_IMAGE:-postgres:16.16-alpine}
+    # Pinned by digest (multi-arch index); override with POSTGRES_IMAGE in .env (deploy/README.md, "Pin images").
+    image: ${POSTGRES_IMAGE:-postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d}
     restart: unless-stopped
     environment:
       POSTGRES_USER: mars
@@ -175,8 +175,8 @@ services:
     logging: *logging
 
   caddy:
-    # Pin the digest on install: set CADDY_IMAGE in .env (deploy/README.md, "Pin images").
-    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    # Pinned by digest (multi-arch index); override with CADDY_IMAGE in .env (deploy/README.md, "Pin images").
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
     restart: unless-stopped
     # Host network: Caddy sees the real client address (IPv4 and IPv6) and reaches the app on
     # 127.0.0.1:8000. It listens on 80 and 443 of the host; ufw and the Contabo firewall

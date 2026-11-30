@@ -11,6 +11,7 @@
 # The running image must already contain `python -m app.cli rad`. Exit code: 0 done, 1 the
 # import was refused (use --force), 2 bad arguments, invalid file or lock taken, 4 a step failed
 # before the app could judge (db, backup, docker).
+# The image pin check (lib.sh, mars_require_pinned_images --warn) only warns here: it never causes exit 4.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

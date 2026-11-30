@@ -23,10 +23,10 @@ Contents:
 docker build -t mars-rover-api .
 ```
 
-The image: `python:3.13-slim` (pinned), runtime dependencies only (`uv sync --frozen --no-dev`),
+The image: `python:3.13.18-slim-trixie` (pinned by digest), runtime dependencies only (`uv sync --frozen --no-dev`),
 non-root user `app` (uid 10001), port 8000, `HEALTHCHECK` on `/health` (unhealthy when the
 database is unreachable; uvicorn's own saturation 503 does not count, see "Edge limits"). Base
-images are pinned by tag; how to pin them by digest is in the comment at the top of the
+images are pinned by digest; how to update one is in "Pin images" and the comment at the top of the
 `Dockerfile`. It contains `app/`, `migrations/`, `alembic.ini` and the built web
 interface (`/app/frontend/dist`); no `.env`, no tests, no Node.
 
@@ -263,18 +263,64 @@ Server preparation (`bootstrap.sh`) is done. What remains, as `deploy` over SSH:
    and check `systemctl list-timers 'mars-*'`.
 8. Run the checks in "Checks after a rollout".
 
-**Pin images** (once, after the first successful start; third-party tags can be re-pushed).
-On the server, read the digests of what runs now:
-`docker buildx imagetools inspect caddy:2.10-alpine | head -n 3` (the line `Digest: sha256:...`)
-and the same for `postgres:16.16-alpine`. Put them into `/srv/mars/.env`:
-`CADDY_IMAGE=caddy:2.10-alpine@sha256:<digest>` and
-`POSTGRES_IMAGE=postgres:16.16-alpine@sha256:<digest>`, then `update.sh --skip-pull`. Update the
-digests deliberately (read the release notes), not by pulling a moving tag. Until then both
-images are pinned by tag only. The base images of the app `Dockerfile` (python, uv, node) are
-pinned by tag too; to add digests, run `docker buildx imagetools inspect <image:tag>` for each of
-them (needs network), append `@sha256:<digest>` to the three `ARG ..._IMAGE=` defaults and let
-Dependabot propose later updates. Check the Caddyfile once on the server before the first start:
-`docker run --rm -v /srv/mars/Caddyfile:/etc/caddy/Caddyfile:ro caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile`.
+**Pin images.** All images are pinned by digest of the multi-arch index (the same digest works
+on amd64 and arm64), with the readable tag kept. Where they live:
+
+- `deploy/vps/compose.yml`: `caddy:2.10-alpine@sha256:...` and `postgres:16.16-alpine@sha256:...`
+  as the defaults of `CADDY_IMAGE` and `POSTGRES_IMAGE`; `.env` on the server may override them;
+- `deploy/laptop/compose.yml`: postgres, the same way;
+- `Dockerfile`: python, uv, node (literal `FROM` lines) and the `# syntax=` frontend;
+- `.github/workflows/ci.yml`: the postgres service of the test job.
+
+**Who updates them.** The `Dockerfile` `FROM` lines are written literally so that Dependabot
+(`docker` ecosystem) can propose updates; whether it really does is to be confirmed on GitHub:
+Insights -> Dependency graph -> Dependabot. Dependabot does not read the `# syntax=` line, and it
+is not known to read `${VAR:-default}` in the compose files or the service image in `ci.yml`
+(not configured). Treat Caddy, Postgres, the `# syntax=` line and the CI postgres as updated BY
+HAND: once a month check `docker buildx imagetools inspect <image:tag> | head -n 3` for the
+tags in use and read the release notes (a Postgres tag change: the database notes first). Compare
+the new digest with an independent source where one exists: for the official images (python,
+node, postgres, caddy) the `docker-library/official-images` repository (file per image, commit of
+the tag) and `docker-library/repo-info`; for uv the GitHub attestations of the release. Keep
+the Postgres tag the same in `deploy/vps/compose.yml`, `deploy/laptop/compose.yml` and `ci.yml`.
+
+**How to update a digest deliberately.** Get the new `Digest: sha256:...` (metadata only, no
+pull) and change tag and digest together:
+
+- in git (preferred): edit the file in your own checkout, commit, push, then run the normal
+  `update.sh` on the server; it copies `compose.yml` to `/srv/mars`. Do not edit the clone on the
+  server;
+- or override on the server only: `CADDY_IMAGE=...` / `POSTGRES_IMAGE=...` in `/srv/mars/.env`,
+  then `update.sh --skip-pull`. Short path for one image: after editing `.env`, run
+  `bash -c '. /srv/mars/repo/deploy/vps/lib.sh && mars_require_pinned_images && mars_compose up -d caddy'`
+  (or `db`; the subshell keeps the `APP_TAG` that `lib.sh` exports out of your shell). A plain `docker compose up -d caddy` bypasses the digest check; if you use it, run
+  the check first by hand: `cd /srv/mars && docker compose --profile '*' config --images`, and
+  every line except `mars-rover-api:<APP_TAG>` must contain `@sha256:`.
+
+A changed Postgres digest recreates the `db` container in step 4 of `update.sh`, BEFORE the
+backup of that run: take a manual `backup.sh` first. Caddy is recreated in step 6.
+`update.sh` (step 3, on the file of the clone, before it is copied) stops before starting any
+container when a service other than the locally built app image resolves to an image without
+`@sha256:`, or when `docker compose config` itself fails (`mars_require_pinned_images` in
+`lib.sh`; the app image is recognised per service, so `CADDY_IMAGE=mars-rover-api:<tag>` is
+caught). `restore.sh` and the import scripts (`rad-import.sh`, `weather-import.sh`) run the same
+check in warn-only mode: they print the problem and carry on, because a false stop must never
+block an emergency restore or an import (exit code 4 of the imports does not include it). Not
+covered: a hand-typed `docker compose` with other options, and `update.sh` does not stop by
+itself when the Postgres digest changes without a fresh backup (take the manual backup above).
+
+**Rollback.** Put the previous `tag@sha256` back (`git log -p` of `compose.yml`, or the old
+`.env` value) and run `update.sh --skip-pull`. The old image may no longer be on the server:
+`update.sh` runs `docker image prune -f`, and an image pulled by digest can lose its tag; then
+compose pulls it again (needs network). For the app `Dockerfile`, revert the commit and rebuild;
+`update.sh` keeps the newest 3 app images.
+
+Check the Caddyfile once on the server before the first start (after install step 2, when
+`.env` has `APP_DB_PASSWORD`; `/srv/mars/compose.yml` does not exist before the first
+`update.sh`, so take the file of the clone and a dummy `APP_TAG`), with the Caddy image of the
+`caddy` service as compose resolves it (the pinned one; by service name, so an override such as
+`docker.io/library/caddy:...` is found too):
+`cd /srv/mars && IMG=$(APP_TAG=x docker compose -f repo/deploy/vps/compose.yml --project-directory /srv/mars config | awk '/^  caddy:/{f=1;next} f&&/^  [^ ]/{f=0} f&&/^    image:/{print $2}') && docker run --rm -v /srv/mars/repo/deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro "$IMG" caddy validate --config /etc/caddy/Caddyfile`.
 
 ### 2. Update and rollback
 
@@ -597,7 +643,7 @@ MAST_LEFT 96.7 %, MAST_RIGHT 98.2 %, MAHLI 99.5 %, MARDI 84.5 %). Check
 - HSTS is one year (`max-age=31536000`, raised on 2026-11-22). TODO: `includeSubDomains`/`preload`
   only when all subdomains are on HTTPS.
 - Caddy and the containers run with the default Docker isolation (no user namespaces, no
-  seccomp tuning); the images are pinned by digest only after "Pin images" is done.
+  seccomp tuning); the images are pinned by digest ("Pin images").
 
 ### 8. Incidents (quick reference)
 
@@ -915,7 +961,7 @@ sudo bash /srv/mars/repo/deploy/vps/limits.sh show     # read the rules
 sudo bash /srv/mars/repo/deploy/vps/limits.sh check    # nft -c: syntax only, loads nothing
 sysctl net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_count   # headroom
 cd /srv/mars && docker compose config -q                # compose still valid
-IMG=$(grep -E '^CADDY_IMAGE=' /srv/mars/.env | cut -d= -f2-); IMG=${IMG:-caddy:2.10-alpine}   # the image already on the server
+IMG=$(cd /srv/mars && docker compose config | awk '/^  caddy:/{f=1;next} f&&/^  [^ ]/{f=0} f&&/^    image:/{print $2}')   # image of the caddy service as compose resolves it (pinned, in the server cache)
 docker run --rm -v /srv/mars/repo/deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro "$IMG" caddy validate --config /etc/caddy/Caddyfile
 docker run --rm -v /srv/mars/repo/deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro "$IMG" caddy adapt --pretty --config /etc/caddy/Caddyfile | less   # read what Caddy understood
 # Expected warnings of validate: "Unnecessary header_up X-Forwarded-For/-Proto" (Caddy sets and
