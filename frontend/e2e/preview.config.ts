@@ -17,6 +17,7 @@ export default defineConfig({
     "url-state.spec.ts",
     "shell-nav.spec.ts",
     "first-screen.spec.ts",
+    "map-polish.spec.ts",
   ],
   use: { ...base.use, baseURL: "http://127.0.0.1:4173" },
   webServer: {

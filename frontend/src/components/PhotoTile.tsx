@@ -9,6 +9,8 @@ interface Props {
   from?: string;
   /** Lists that mix rovers (search): name the rover and the sol on the tile. */
   showRover?: boolean;
+  /** First-screen tile: load at once instead of lazily. */
+  eager?: boolean;
 }
 
 const kindTitle = (kind: string) =>
@@ -29,7 +31,7 @@ export function photoHref(id: number, from?: string): string {
   return `/photos/${id}${qs({ from })}`;
 }
 
-export function PhotoTile({ photo: p, from, showRover }: Props) {
+export function PhotoTile({ photo: p, from, showRover, eager }: Props) {
   const time = timeOf(p.taken_at);
   return (
     <li>
@@ -38,6 +40,7 @@ export function PhotoTile({ photo: p, from, showRover }: Props) {
           sources={thumbSources(p.images)}
           width={p.width}
           height={p.height}
+          eager={eager}
           alt={`${showRover ? `${roverName(p.rover)}, ` : ""}${p.camera.name}, sol ${p.sol}, ${time} UTC`}
         />
         <div class="tile-meta">

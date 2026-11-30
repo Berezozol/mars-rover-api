@@ -14,7 +14,7 @@ import {
   type SortDir,
   type SortKey,
 } from "../lib/flights";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import { Link, useQueryParam, useRestoreScroll } from "../router";
 
 interface Column {
@@ -47,7 +47,7 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
 
 export function Flights({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(`Flights — ${roverId} — Sol Index`);
+  useTitle(roverTitle("Flights", roverId, rovers));
   if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
   if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
   const rover = rovers.data.find((r) => r.id === roverId);

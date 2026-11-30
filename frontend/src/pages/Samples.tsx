@@ -5,7 +5,7 @@ import { StatusBadge, TubeLink } from "../components/SampleParts";
 import { ViewTabs } from "../components/ViewTabs";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import { mapHref } from "../lib/maplinks";
 import {
   countSamples,
@@ -24,7 +24,7 @@ import { Link, useHash, useQueryParam, useRestoreScroll } from "../router";
 
 export function Samples({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(`Samples — ${roverId} — Sol Index`);
+  useTitle(roverTitle("Samples", roverId, rovers));
   if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
   if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
   const rover = rovers.data.find((r) => r.id === roverId);

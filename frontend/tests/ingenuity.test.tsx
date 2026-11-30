@@ -297,13 +297,16 @@ describe("Route map: stop photos and the latest position", () => {
     ).toBe("/rovers/perseverance?site=2&drive_from=12");
   });
 
-  it("shows the latest position from ?latest=true with a note when photos are ahead", async () => {
+  it("shows the latest position from ?latest=true; the note about photos being ahead is in the banner", async () => {
     const m = mapRoutes(52);
     open("/rovers/perseverance/map");
     const strip = await screen.findByRole("region", { name: "Latest position" });
     expect(m.calls.some((c) => c.searchParams.get("latest") === "true")).toBe(true);
     expect(within(strip).getByText("Sol 40 · site 2, drive 12")).toBeTruthy();
-    expect(within(strip).getByText(/Latest published stop; photos reach sol 52\./)).toBeTruthy();
+    // map-polish AC-5: the card no longer repeats the note; it stays in the banner under the map
+    expect(within(strip).queryByText(/photos reach sol/i)).toBeNull();
+    await screen.findByRole("table");
+    expect(document.querySelector(".banner")!.textContent).toMatch(/Photos reach sol 52/);
     expect(within(strip).getByRole("link", { name: "Photos of sol 40" }).getAttribute("href")).toBe(
       "/rovers/perseverance?sol=40",
     );

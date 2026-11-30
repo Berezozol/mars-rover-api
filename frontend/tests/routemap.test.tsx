@@ -5,6 +5,12 @@ import type { Traverse, Waypoint } from "../src/api/types";
 import { fitView, prepare, project } from "../src/lib/mapgeo";
 import { apiError, curiosity, detail, mockApi, page, perseverance, spirit } from "./helpers";
 
+/** The strip under the canvas repeats "Photos of sol N" (map-polish AC-4): these tests mean the panel's link. */
+const inPanel = () => ({
+  findByRole: async (role: "link", opts: { name: string }) =>
+    within(await screen.findByRole("region", { name: "Selected stop" })).findByRole(role, opts),
+});
+
 const wp = (sol: number, site: number, drive: number, lon: number, lat: number): Waypoint => ({
   sol,
   site,
@@ -103,7 +109,7 @@ describe("Route map page", () => {
     await screen.findByRole("table");
     expect(screen.getByText("Select a stop on the map or in the list.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Select stop: sol 20, site 2, drive 4" }));
-    const link = await screen.findByRole("link", { name: "Photos of sol 20" });
+    const link = await inPanel().findByRole("link", { name: "Photos of sol 20" });
     expect(link.getAttribute("href")).toBe("/rovers/perseverance?sol=20");
     expect(window.location.pathname).toBe("/rovers/perseverance/map"); // no navigation yet
     expect(screen.getByText("2 / 4")).toBeTruthy();
@@ -120,13 +126,13 @@ describe("Route map page", () => {
     expect(map.getAttribute("tabindex")).toBe("0");
     map.focus();
     fireEvent.keyDown(map, { key: "ArrowLeft" }); // nothing selected: the newest stop
-    await screen.findByRole("link", { name: "Photos of sol 40" });
+    await inPanel().findByRole("link", { name: "Photos of sol 40" });
     fireEvent.keyDown(map, { key: "ArrowLeft" });
-    await screen.findByRole("link", { name: "Photos of sol 30" });
+    await inPanel().findByRole("link", { name: "Photos of sol 30" });
     fireEvent.keyDown(map, { key: "Home" });
-    await screen.findByRole("link", { name: "Photos of sol 10" });
+    await inPanel().findByRole("link", { name: "Photos of sol 10" });
     fireEvent.keyDown(map, { key: "ArrowRight" });
-    await screen.findByRole("link", { name: "Photos of sol 20" });
+    await inPanel().findByRole("link", { name: "Photos of sol 20" });
     expect(screen.getByText(/Sol 20, site 2, drive 4\./)).toBeTruthy(); // live region
     fireEvent.keyDown(map, { key: "Enter" });
     expect(document.activeElement?.textContent).toBe("Photos of sol 20");
@@ -150,7 +156,7 @@ describe("Route map page", () => {
     const [x, y] = project(view, data.kx, stops[1]!.lon, stops[1]!.lat);
     fireEvent.pointerDown(svg, { clientX: x + 3, clientY: y + 2, pointerType: "mouse" });
     fireEvent.pointerUp(svg, { clientX: x + 3, clientY: y + 2, pointerType: "mouse" });
-    expect(await screen.findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
     // far from any stop (mouse): the selection is cleared
     fireEvent.pointerDown(svg, { clientX: 5, clientY: 400, pointerType: "mouse" });
     fireEvent.pointerUp(svg, { clientX: 5, clientY: 400, pointerType: "mouse" });
@@ -171,13 +177,13 @@ describe("Route map page", () => {
     const [x, y] = project(view, data.kx, w.lon, w.lat);
     fireEvent.pointerDown(svg, { clientX: x, clientY: y, pointerType: "mouse" });
     fireEvent.pointerUp(svg, { clientX: x, clientY: y, pointerType: "mouse" });
-    expect(await screen.findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
   });
 
   it("selects a stop from the address", async () => {
     mapRoutes();
     open("/rovers/perseverance/map?sol=30&site=3&drive=8");
-    expect(await screen.findByRole("link", { name: "Photos of sol 30" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 30" })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /Select stop: sol 30/ }).getAttribute("aria-pressed"),
     ).toBe("true");

@@ -40,7 +40,8 @@ describe("Photos browser", () => {
     expect(m.last("/api/v2/rovers/perseverance/photos")?.searchParams.get("sol")).toBe("2031");
     const img = screen.getAllByRole("img")[0] as HTMLImageElement;
     expect(img.getAttribute("src")).toBe("https://img.example/10_320.jpg"); // small first
-    expect(img.getAttribute("loading")).toBe("lazy");
+    // map-polish AC-9: the first 6 tiles of the grid are eager (this is the first one)
+    expect(img.getAttribute("loading")).toBe("eager");
     expect(img.getAttribute("width")).toBe("320");
     expect(screen.getByText("mixed").className).toContain("other"); // non-filter sample type badge
     expect(screen.getByText(/1–2 of 52 photos/)).toBeTruthy();

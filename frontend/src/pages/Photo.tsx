@@ -321,6 +321,8 @@ function PhotoView({
                 class="btn"
                 href={photoHref(neighbors.newer.id, neighbors.newer.from)}
                 rel="prev"
+                aria-keyshortcuts="ArrowLeft"
+                title="Newer (←)"
               >
                 ← Newer
               </Link>
@@ -337,6 +339,8 @@ function PhotoView({
                 class="btn"
                 href={photoHref(neighbors.older.id, neighbors.older.from)}
                 rel="next"
+                aria-keyshortcuts="ArrowRight"
+                title="Older (→)"
               >
                 Older →
               </Link>

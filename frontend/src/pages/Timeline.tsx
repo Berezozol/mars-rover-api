@@ -5,7 +5,7 @@ import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
 
 const MAX_CHART_SOLS = 1000;
@@ -37,7 +37,7 @@ function parseSolParam(v: string | null): number | undefined | "bad" {
 
 export function Timeline({ roverId }: { roverId: string }) {
   const [rovers, reloadRovers] = useRovers();
-  useTitle(`Timeline — ${roverId} — Sol Index`);
+  useTitle(roverTitle("Timeline", roverId, rovers));
   if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
   if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reloadRovers} />;
   const rover = rovers.data.find((r) => r.id === roverId);

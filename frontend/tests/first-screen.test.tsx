@@ -554,6 +554,7 @@ function mapApp(rover: "perseverance" | "curiosity" = "perseverance") {
   return m;
 }
 
+const mapCard = () => document.querySelector<HTMLElement>("section.mp-card")!;
 const mapCanvas = () => screen.getByRole("group", { name: /Route map\. Use left and right/ });
 
 describe("first-screen AC-5 the route map keeps one latest position, under the map", () => {
@@ -597,13 +598,14 @@ describe("first-screen AC-6 'Show on map' leads to the map", () => {
     mapApp();
     await screen.findByRole("table");
     const latest = await screen.findByRole("region", { name: "Latest position" });
-    expect(scrolledTo()).not.toContain(mapCanvas());
+    expect(scrolledTo()).not.toContain(mapCard());
     fireEvent.click(within(latest).getByRole("button", { name: "Show on map" }));
     const panel = await screen.findByRole("region", { name: "Selected stop" });
     // the last stop (sol 40, site 4, drive 12) is the selected one
     expect(within(panel).getByText("40")).toBeTruthy();
     expect(panel.textContent).toContain("12");
-    expect(scrolledTo()).toContain(mapCanvas());
+    // map-polish decision 1: the card (toolbar first) is scrolled to, the focus goes to the canvas
+    expect(scrolledTo()).toContain(mapCard());
     expect(mapCanvas().getAttribute("tabindex")).toBe("0");
     expect(document.activeElement).toBe(mapCanvas());
   });

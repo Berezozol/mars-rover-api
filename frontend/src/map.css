@@ -36,7 +36,7 @@
   gap: var(--s2);
   flex-wrap: wrap;
   align-items: center;
-  padding: var(--s3);
+  padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--border);
 }
 .mp-tools .btn {
@@ -84,6 +84,7 @@
   position: relative;
   background: var(--map-bg);
   height: 440px;
+  height: clamp(320px, calc(100svh - 430px), 600px);
   touch-action: pan-y pinch-zoom;
 }
 @media (max-width: 640px) {
@@ -455,6 +456,29 @@ input[aria-invalid="true"] {
   .mp-main > .mp-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .mp-main > .mp-summary > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The selected stop's actions under the canvas where the side panel moves below the map. */
+.mp-sel-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+@media (min-width: 980px) {
+  .mp-sel-strip {
+    display: none;
+  }
+}
+.mp-legend-foot .tgl {
+  color: var(--text);
 }
 
 /* The legend stands under the canvas, so the map starts higher. */

@@ -28,6 +28,12 @@ import { curLong } from "./fixtures/range";
 import { openWeatherRange, fromInput, toInput, rowFor } from "./range-helpers";
 import { chip } from "./weather-helpers";
 
+/** The strip under the canvas repeats "Photos of sol N" (map-polish AC-4): these tests mean the panel's link. */
+const inPanel = () => ({
+  findByRole: async (role: "link", opts: { name: string }) =>
+    within(await screen.findByRole("region", { name: "Selected stop" })).findByRole(role, opts),
+});
+
 const NAV_EVENT = "sol-index:navigate";
 
 /** The query of the current address as an object, so that the order of parameters does not matter. */
@@ -564,7 +570,7 @@ describe("url-state route map", () => {
 
   it("url-state AC-7 a sol without a stop selects the last stop before it and says so", async () => {
     openMap("/rovers/perseverance/map?sol=25");
-    expect(await screen.findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
     expect(screen.getByTestId("stop-fallback").textContent).toBe(
       "No stop on sol 25 — showing the last stop before it, sol 20.",
     );
@@ -585,7 +591,7 @@ describe("url-state route map", () => {
 
   it("url-state AC-7 a site and drive that do not exist follow the rule by sol", async () => {
     openMap("/rovers/perseverance/map?sol=1500&site=60&drive=0");
-    expect(await screen.findByRole("link", { name: "Photos of sol 40" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 40" })).toBeTruthy();
     expect(screen.getByTestId("stop-fallback").textContent).toBe(
       "No stop on sol 1500 — showing the last stop before it, sol 40.",
     );
@@ -593,7 +599,7 @@ describe("url-state route map", () => {
 
   it("url-state AC-7 an exact stop shows no fallback note", async () => {
     openMap("/rovers/perseverance/map?sol=20");
-    expect(await screen.findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
+    expect(await inPanel().findByRole("link", { name: "Photos of sol 20" })).toBeTruthy();
     expect(screen.queryByTestId("stop-fallback")).toBeNull();
   });
 });

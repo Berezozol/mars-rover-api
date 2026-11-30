@@ -12,7 +12,7 @@ import { Subscribe } from "../components/Subscribe";
 import { EmptyState, ErrorAlert, GridSkeleton, PageSkeleton } from "../components/States";
 import { fmt, short, statusLabel } from "../lib/format";
 import { stopLabel, type StopFilter } from "../lib/maplinks";
-import { useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
+import { roverTitle, useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
 
 const PER_PAGE_CHOICES = [24, 48, 96];
@@ -65,7 +65,7 @@ export function photosUrl(rover: string, f: Filters): string {
 
 export function Photos({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(`Photos — ${roverId} — Sol Index`);
+  useTitle(roverTitle("Photos", roverId, rovers));
 
   if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
   if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
@@ -194,7 +194,9 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
     () => api.cameras(rover.id, wide ? undefined : anchorSol).catch(() => [] as Camera[]),
     [rover.id, wide, anchorSol],
   );
-  const prevSol = !wide && anchorSol !== undefined && anchorSol > 0 ? anchorSol - 1 : undefined;
+  // Past the last sol with photos (`?sol=99999`), "previous" goes to the last sol, not to the next empty one.
+  const prevSol =
+    !wide && anchorSol !== undefined && anchorSol > 0 ? Math.min(anchorSol - 1, maxSol) : undefined;
   const nextSol =
     !wide && anchorSol !== undefined && anchorSol < maxSol ? anchorSol + 1 : undefined;
   const solDate = photos.status === "ok" ? photos.data.items[0]?.earth_date : undefined;
@@ -338,6 +340,7 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
             sol={anchorSol}
             byDate={byDate}
             filtered={!!(f.camera || f.sample_type || stopped)}
+            stopped={stopped}
             fromUrl={fromUrl}
             hrefForPage={hrefForPage}
             onReset={() =>
@@ -401,10 +404,15 @@ interface ResultsProps {
   sol: number | undefined;
   byDate: boolean;
   filtered: boolean;
+  /** A stop filter is in the address. */
+  stopped: boolean;
   fromUrl: string;
   hrefForPage: (p: number) => string;
   onReset: () => void;
 }
+
+/** The first tiles are in the first screen: they load at once instead of lazily. */
+const EAGER_TILES = 6;
 
 function Results(p: ResultsProps) {
   const { data } = p;
@@ -419,7 +427,9 @@ function Results(p: ResultsProps) {
           </button>
         }
       >
-        Try another camera or sample type, or clear the stop filter.
+        {p.stopped
+          ? "Try another camera or sample type, or clear the stop filter."
+          : "Try another camera or sample type."}
       </EmptyState>
     );
   }
@@ -477,8 +487,8 @@ function Results(p: ResultsProps) {
   return (
     <>
       <ul class="photo-grid">
-        {data.items.map((ph) => (
-          <PhotoTile key={ph.id} photo={ph} from={p.fromUrl} />
+        {data.items.map((ph, i) => (
+          <PhotoTile key={ph.id} photo={ph} from={p.fromUrl} eager={i < EAGER_TILES} />
         ))}
       </ul>
       <Pager page={data.page} pages={pages} hrefFor={p.hrefForPage} />
@@ -627,8 +637,8 @@ function FilterForm(p: FormProps) {
             aria-controls="photos-filters-panel"
             onClick={() => setOpen(!open)}
           >
-            <span>{open ? "Hide filters" : "Filters"}</span>
-            {filterCount > 0 && <span class="badge badge-warn no-dot">{filterCount} active</span>}
+            <span>{open ? "Hide filters" : "Filters"}</span>{" "}
+            {filterCount > 0 && <span class="badge no-dot">{filterCount} active</span>}
           </button>
         </div>
       )}

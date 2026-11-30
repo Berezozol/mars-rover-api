@@ -8,7 +8,7 @@ import { ViewTabs } from "../components/ViewTabs";
 import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import {
   boundsOf,
   centerOn,
@@ -56,7 +56,7 @@ export function RouteMapPage({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
   const { search } = useLocation();
   const near = parseNearState(search);
-  useTitle(`${near.active ? "Photos near a point" : "Route map"} — ${roverId} — Sol Index`);
+  useTitle(roverTitle(near.active ? "Photos near a point" : "Route map", roverId, rovers));
   if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
   if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
   const rover = rovers.data.find((r) => r.id === roverId);
@@ -150,7 +150,6 @@ function LatestPosition({
   const w = res?.available ? (res.items[res.items.length - 1] ?? null) : null;
   if (!res || !w) return null;
   const index = findStop(stops, w.sol, w.site, w.drive)?.index ?? null;
-  const behind = rover.max_sol !== null && w.sol < rover.max_sol;
   return (
     <section class="card latest-pos" aria-label="Latest position">
       <div>
@@ -185,9 +184,6 @@ function LatestPosition({
       <Link class="btn btn-sm" href={`/rovers/${rover.id}${qs({ sol: w.sol })}`}>
         Photos of sol {w.sol}
       </Link>
-      {behind && (
-        <span class="small muted">Latest published stop; photos reach sol {rover.max_sol}.</span>
-      )}
       <span class="api">GET /api/v2/rovers/{rover.id}/location?latest=true</span>
     </section>
   );
@@ -389,6 +385,7 @@ function RouteMapView({
   const viewRef = useRef(view);
   viewRef.current = view;
   const mapRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const fitted = useRef(false);
   const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean } | null>(
@@ -499,10 +496,11 @@ function RouteMapView({
     );
   };
 
-  // "Show on map" selects the stop, brings the map into the first screen and moves the focus to it.
+  // "Show on map" selects the stop, brings the map card (toolbar first) into the first screen and
+  // moves the focus to the canvas. The sticky header is covered by `scroll-padding-top`.
   const showOnMap = (i: number) => {
     select(i, true);
-    mapRef.current?.scrollIntoView?.({ block: "start" });
+    cardRef.current?.scrollIntoView?.({ block: "start" });
     mapRef.current?.focus({ preventScroll: true });
   };
 
@@ -602,7 +600,14 @@ function RouteMapView({
     }
     const pos = sel === null ? -1 : pool.findIndex((o) => o.i === sel);
     if (e.key === "Enter") {
-      if (pos >= 0) document.getElementById("open-photos")?.focus();
+      if (pos >= 0) {
+        // Below 980px the side panel is far under the map: the strip link under the canvas is the visible one.
+        const strip = document.querySelector<HTMLElement>('[data-testid="map-sel-strip"] a');
+        (strip && strip.offsetParent !== null
+          ? strip
+          : document.getElementById("open-photos")
+        )?.focus();
+      }
       return;
     }
     if (!pool.length) return;
@@ -738,7 +743,7 @@ function RouteMapView({
     <>
       <div class="mp-layout">
         <div class="mp-main">
-          <section class="card mp-card" aria-labelledby="map-h">
+          <section class="card mp-card" aria-labelledby="map-h" ref={cardRef}>
             <h2 id="map-h" class="visually-hidden">
               Route map
             </h2>
@@ -766,14 +771,16 @@ function RouteMapView({
               >
                 Whole route
               </button>
-              <button
-                class="btn btn-sm"
-                type="button"
-                disabled={!hasRange || rangeEmpty}
-                onClick={() => setView((v) => fitRange(v, inRange))}
-              >
-                Selected range
-              </button>
+              {hasRange && (
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  disabled={rangeEmpty}
+                  onClick={() => setView((v) => fitRange(v, inRange))}
+                >
+                  Selected range
+                </button>
+              )}
               <button
                 class="btn btn-sm"
                 type="button"
@@ -782,16 +789,6 @@ function RouteMapView({
               >
                 Latest stop
               </button>
-              {hasSamples && (
-                <label class="tgl">
-                  <input
-                    type="checkbox"
-                    checked={showSamples}
-                    onChange={(e) => setShowSamples(e.currentTarget.checked)}
-                  />{" "}
-                  Samples
-                </label>
-              )}
             </div>
             <div
               class="mp-wrap"
@@ -930,7 +927,30 @@ function RouteMapView({
                 </div>
               )}
             </div>
+            {selected && (
+              <div class="mp-sel-strip" data-testid="map-sel-strip">
+                <span>
+                  Sol {selected.sol} · site {selected.site} · drive {selected.drive}
+                </span>
+                <Link
+                  class="btn btn-primary btn-sm"
+                  href={`/rovers/${rover.id}${qs({ sol: selected.sol })}`}
+                >
+                  Photos of sol {selected.sol}
+                </Link>
+              </div>
+            )}
             <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
+              {hasSamples && (
+                <label class="tgl">
+                  <input
+                    type="checkbox"
+                    checked={showSamples}
+                    onChange={(e) => setShowSamples(e.currentTarget.checked)}
+                  />{" "}
+                  Samples
+                </label>
+              )}
               <span>
                 <i class="lg-route" />
                 Route

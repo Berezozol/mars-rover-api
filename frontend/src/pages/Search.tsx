@@ -209,8 +209,8 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
             aria-controls="search-filters-panel"
             onClick={() => setOpen(!open)}
           >
-            <span>{open ? "Hide filters" : "Filters"}</span>
-            {count > 0 && <span class="badge badge-warn no-dot">{count} active</span>}
+            <span>{open ? "Hide filters" : "Filters"}</span>{" "}
+            {count > 0 && <span class="badge no-dot">{count} active</span>}
           </button>
           <div class="summary-text">{summaryText(draft, nameOf, rovers.length)}</div>
           <button class="btn btn-sm" type="button" onClick={reset}>

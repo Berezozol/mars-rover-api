@@ -7,6 +7,8 @@ interface Props {
   /** Pixel size of the full frame (v2 `width`/`height`); sets the placeholder proportions. */
   width?: number | null;
   height?: number | null;
+  /** Load at once (first-screen tiles); the default is lazy. */
+  eager?: boolean;
 }
 
 /** Proportions of a placeholder: the frame's own, within a sane range; 4:3 when unknown. */
@@ -19,7 +21,7 @@ export function thumbRatio(width?: number | null, height?: number | null): numbe
  * A box with reserved size (CSS aspect-ratio from the frame's width/height, 4:3 if unknown, so the
  * grid never jumps) with a lazy image. If an image fails to load, the next candidate is tried.
  */
-export function Thumb({ sources, alt, width, height }: Props) {
+export function Thumb({ sources, alt, width, height, eager }: Props) {
   // The failure count belongs to one list of sources: a different list starts again at the first.
   const key = sources.join("|");
   const [failed, setFailed] = useState({ key, n: 0 });
@@ -42,7 +44,7 @@ export function Thumb({ sources, alt, width, height }: Props) {
           alt={alt}
           width={320}
           height={Math.round(320 / ratio)}
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           decoding="async"
           onLoad={(e) => {
             const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
