@@ -16,6 +16,8 @@ import {
   fitView,
   highlightRuns,
   km,
+  gridLat,
+  gridLon,
   latLabel,
   lonLabel,
   M_PER_DEG,
@@ -669,7 +671,7 @@ function RouteMapView({
         y1: 0,
         x2: x,
         y2: H,
-        label: `${lon.toFixed(dec)}°E`,
+        label: gridLon(lon, dec),
         lx: x + 4,
         ly: H - 6,
       });
@@ -682,7 +684,7 @@ function RouteMapView({
         y1: y,
         x2: W,
         y2: y,
-        label: `${lat.toFixed(dec)}°${lat >= 0 ? "N" : "S"}`,
+        label: gridLat(lat, dec),
         lx: 6,
         ly: y - 4,
       });
@@ -747,9 +749,9 @@ function RouteMapView({
             <h2 id="map-h" class="visually-hidden">
               Route map
             </h2>
-            <div class="mp-tools" role="toolbar" aria-label="Map controls">
+            <div class="mp-tools mp-tools-route" role="toolbar" aria-label="Map controls">
               <button
-                class="btn btn-sm"
+                class="btn btn-sm btn-icon"
                 type="button"
                 aria-label="Zoom out"
                 onClick={() => zoomBy(1 / 1.6)}
@@ -757,7 +759,7 @@ function RouteMapView({
                 −
               </button>
               <button
-                class="btn btn-sm"
+                class="btn btn-sm btn-icon"
                 type="button"
                 aria-label="Zoom in"
                 onClick={() => zoomBy(1.6)}
@@ -767,27 +769,45 @@ function RouteMapView({
               <button
                 class="btn btn-sm"
                 type="button"
+                aria-label="Whole route"
                 onClick={() => setView(fitView(bounds, W, H))}
               >
-                Whole route
+                <span class="lbl-full" aria-hidden="true">
+                  Whole route
+                </span>
+                <span class="lbl-short" aria-hidden="true">
+                  Route
+                </span>
               </button>
               {hasRange && (
                 <button
                   class="btn btn-sm"
                   type="button"
+                  aria-label="Selected range"
                   disabled={rangeEmpty}
                   onClick={() => setView((v) => fitRange(v, inRange))}
                 >
-                  Selected range
+                  <span class="lbl-full" aria-hidden="true">
+                    Selected range
+                  </span>
+                  <span class="lbl-short" aria-hidden="true">
+                    Range
+                  </span>
                 </button>
               )}
               <button
                 class="btn btn-sm"
                 type="button"
+                aria-label="Latest stop"
                 disabled={!last}
                 onClick={() => last && select(stops.length - 1, true)}
               >
-                Latest stop
+                <span class="lbl-full" aria-hidden="true">
+                  Latest stop
+                </span>
+                <span class="lbl-short" aria-hidden="true">
+                  Latest
+                </span>
               </button>
             </div>
             <div
@@ -849,27 +869,32 @@ function RouteMapView({
                     })}
                   </g>
                 )}
-                {last && lastPt && (
-                  <>
-                    <g transform={`translate(${lastPt[0].toFixed(1)} ${lastPt[1].toFixed(1)})`}>
-                      <rect
-                        class="latest-mark"
-                        x="-7"
-                        y="-7"
-                        width="14"
-                        height="14"
-                        transform="rotate(45)"
-                      />
-                    </g>
-                    <text
-                      class="latest-label"
-                      x={Math.min(Math.max(lastPt[0] + 14, 4), W - 150)}
-                      y={Math.min(Math.max(lastPt[1] - 12, 14), H - 40)}
-                    >
-                      Latest stop · sol {last.sol}
-                    </text>
-                  </>
-                )}
+                {last &&
+                  lastPt &&
+                  lastPt[0] >= 0 &&
+                  lastPt[0] <= W &&
+                  lastPt[1] >= 0 &&
+                  lastPt[1] <= H && (
+                    <>
+                      <g transform={`translate(${lastPt[0].toFixed(1)} ${lastPt[1].toFixed(1)})`}>
+                        <rect
+                          class="latest-mark"
+                          x="-7"
+                          y="-7"
+                          width="14"
+                          height="14"
+                          transform="rotate(45)"
+                        />
+                      </g>
+                      <text
+                        class="latest-label"
+                        x={Math.min(Math.max(lastPt[0] + 14, 4), W - 150)}
+                        y={Math.min(Math.max(lastPt[1] - 12, 14), H - 40)}
+                      >
+                        Latest stop · sol {last.sol}
+                      </text>
+                    </>
+                  )}
                 {hover !== null && hover !== sel && stops[hover] && (
                   <HoverRing view={view} kx={kx} w={stops[hover]!} />
                 )}

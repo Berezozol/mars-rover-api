@@ -42,6 +42,30 @@
 .mp-tools .btn {
   min-width: 40px;
 }
+.mp-tools-route .lbl-short {
+  display: none;
+}
+@media (max-width: 640px) {
+  .mp-tools-route {
+    flex-wrap: nowrap;
+    gap: var(--s1, 4px);
+    padding-inline: var(--s2);
+  }
+  .mp-tools-route .btn {
+    min-width: 0;
+    padding-inline: var(--s2);
+    white-space: nowrap;
+  }
+  .mp-tools-route .btn-icon {
+    min-width: 36px;
+  }
+  .mp-tools-route .lbl-full {
+    display: none;
+  }
+  .mp-tools-route .lbl-short {
+    display: inline;
+  }
+}
 .mp-legend {
   display: flex;
   gap: var(--s4);

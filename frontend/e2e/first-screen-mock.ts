@@ -280,6 +280,69 @@ export async function mockApi(page: Page, glb: string[] = []) {
   });
 }
 
+export type MockStop = (typeof STOPS)[number];
+
+/** One stop of a route with its numbers spelled out. */
+export const stopAt = (
+  sol: number,
+  site: number,
+  drive: number,
+  lon: number,
+  lat: number,
+): MockStop => ({ ...STOPS[0]!, sol, site, drive, lon, lat });
+
+/**
+ * Replaces the route of one rover (traverse and location answers) with the given stops, and empties the sample list
+ * of Perseverance so that no sample markers get in the way. Call it after `mockApi`: the later route wins.
+ */
+export async function mockRoute(page: Page, roverId: string, stops: MockStop[]) {
+  const last = stops.at(-1)!;
+  await page.route(
+    (url) => url.pathname === `/api/v2/rovers/${roverId}/traverse`,
+    (r) =>
+      json(r, {
+        type: "FeatureCollection",
+        rover: roverId,
+        available: true,
+        updated_at: "2026-10-28T15:05:03Z",
+        source_max_sol: last.sol,
+        features: stops.slice(1).map((s, i) => ({
+          type: "Feature",
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [stops[i]!.lon, stops[i]!.lat],
+              [s.lon, s.lat],
+            ],
+          },
+          properties: { sol: s.sol, length_m: 20 },
+        })),
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v2/rovers/${roverId}/location`,
+    (r) =>
+      json(r, {
+        rover: roverId,
+        available: true,
+        updated_at: "2026-10-28T15:05:06Z",
+        source_max_sol: last.sol,
+        items: new URL(r.request().url()).searchParams.get("latest") === "true" ? [last] : stops,
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/v2/rovers/perseverance/samples",
+    (r) =>
+      json(r, {
+        rover: "perseverance",
+        source_url: "https://science.nasa.gov/mission/mars-2020-perseverance/mars-rock-samples/",
+        source_updated_at: null,
+        updated_at: null,
+        items: [],
+      }),
+  );
+}
+
 export const isMobile = () => test.info().project.name === "mobile";
 export const serious = async (page: Page) => {
   const res = await new AxeBuilder({ page }).analyze();

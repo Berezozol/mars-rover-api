@@ -328,6 +328,14 @@ export function km(m: number | null | undefined): string {
   return `${num(k, Math.abs(k) >= 10 ? 1 : 2)} km`;
 }
 
+/** Grid label for a latitude: absolute value plus N/S; values rounding to zero read "N". */
+export const gridLat = (lat: number, dec: number): string =>
+  `${Math.abs(lat).toFixed(dec)}°${lat < 0 && Number(lat.toFixed(dec)) !== 0 ? "S" : "N"}`;
+
+/** Grid label for a longitude: absolute value plus E/W; values rounding to zero read "E". */
+export const gridLon = (lon: number, dec: number): string =>
+  `${Math.abs(lon).toFixed(dec)}°${lon < 0 && Number(lon.toFixed(dec)) !== 0 ? "W" : "E"}`;
+
 export const latLabel = (v: number): string => `${Math.abs(v).toFixed(4)}° ${v >= 0 ? "N" : "S"}`;
 export const lonLabel = (v: number): string => `${Math.abs(v).toFixed(4)}° ${v >= 0 ? "E" : "W"}`;
 

@@ -11,6 +11,8 @@ import {
   centerOn,
   dotsPath,
   fitView,
+  gridLat,
+  gridLon,
   latLabel,
   lonLabel,
   minPpu,
@@ -385,7 +387,7 @@ export function NearView({ rover, data, near }: Props) {
         y1: 0,
         x2: x,
         y2: H,
-        label: `${lon.toFixed(dec)}°E`,
+        label: gridLon(lon, dec),
         lx: x + 4,
         ly: H - 6,
       });
@@ -398,7 +400,7 @@ export function NearView({ rover, data, near }: Props) {
         y1: y,
         x2: W,
         y2: y,
-        label: `${lat.toFixed(dec)}°${lat >= 0 ? "N" : "S"}`,
+        label: gridLat(lat, dec),
         lx: 6,
         ly: y - 4,
       });
