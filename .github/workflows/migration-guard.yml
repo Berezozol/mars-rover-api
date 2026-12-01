@@ -1,10 +1,23 @@
 name: migration-guard
 
-# Puts the label `needs-owner` on PRs with destructive migrations or API contract changes.
-# The job is a required check, so automerge.yml never merges before this verdict.
+# Fails (red) on PRs that need the owner: protected paths, migrations that are not provably
+# additive, API contract changes (see .github/scripts/migration_guard.py). It labels the PR
+# `needs-owner` and comments the reasons once per head commit. Required check: while it is red the
+# PR cannot merge.
+#
+# pull_request_target: this workflow file and the guard script come from the DEFAULT BRANCH, never
+# from the PR, so a PR cannot weaken or rename its own check. The job executes no code of the PR:
+# it checks out the default branch only, fetches the PR head as git objects (data) and runs
+# `git diff` / `git show` on them. Nothing PR-controlled is put into a `run:` script through
+# ${{ }} (only numbers, shas and logins through env, always quoted).
+#
+# Lifted by the owner: the PR author is the repository owner, or the owner's approval is on the
+# current head commit. Owner flow: review -> approve (as code owner) -> remove the label
+# `needs-owner`: the removal runs this job again and it turns green. (A new push starts over.)
+# Spec: docs/proposals/ci-cd-auto-deploy.md.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
@@ -20,44 +33,96 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: write # label and comment (issues API needs it on PRs)
+      pull-requests: write # label, comment, read reviews
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
-      BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
-      SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      OWNER: ${{ github.repository_owner }}
 
     steps:
-      - name: Check out
+      # Only the default branch: its workflow files, its guard script. NOT the PR.
+      - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Scan migrations and contracts
+      - name: Refuse a PR that is not against the default branch
+        run: |
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            echo "::error::The PR targets another branch than $DEFAULT_BRANCH: the guard does not vouch for it."
+            exit 1
+          fi
+
+      # The PR head is fetched as objects and never checked out.
+      - name: Fetch the PR head as data
+        run: |
+          git fetch --no-tags --quiet origin "refs/pull/${PR}/head"
+          [ "$(git rev-parse FETCH_HEAD)" = "$HEAD" ] || { echo "::error::the PR head moved; a newer run follows"; exit 1; }
+
+      - name: Scan the diff (guard script of the default branch)
         id: scan
         run: |
           set +e
-          python3 .github/scripts/migration_guard.py --base "$BASE" --head "$HEAD" --markdown "$RUNNER_TEMP/comment.md"
+          python3 -I .github/scripts/migration_guard.py --base "$(git rev-parse HEAD)" --head "$HEAD" --markdown "$RUNNER_TEMP/comment.md"
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           [ "$rc" -le 1 ] || exit "$rc"
 
+      # Lifted by the owner: the PR is authored by the repository owner (read live from the API,
+      # not from commits), or the owner's latest review is an approval of this head commit.
+      - name: Look for the owner's decision
+        id: approval
+        if: steps.scan.outputs.rc == '1'
+        run: |
+          author="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .user.login)"
+          if [ "${author,,}" = "${OWNER,,}" ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+            echo "The PR is authored by the repository owner."
+            exit 0
+          fi
+          approved="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate \
+            | jq -s -r --arg owner "$OWNER" --arg head "$HEAD" '
+                [.[][] | select((.user.login | ascii_downcase) == ($owner | ascii_downcase) and
+                  (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+                | (last // {}) | (.state == "APPROVED" and .commit_id == $head)')"
+          echo "approved=${approved:-false}" >> "$GITHUB_OUTPUT"
+
       - name: Label and comment
-        if: steps.scan.outputs.rc == '1' && env.SAME_REPO == 'true'
+        if: steps.scan.outputs.rc == '1' && steps.approval.outputs.approved != 'true'
         run: |
           gh label create needs-owner --repo "$GITHUB_REPOSITORY" --color B60205 \
             --description "Needs the owner's decision before merge" 2>/dev/null || true
           gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-owner
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
-          # automerge.yml may have switched auto-merge on before this verdict (a label added
-          # with GITHUB_TOKEN does not start that workflow again): switch it off here.
-          gh pr merge --disable-auto "$PR" --repo "$GITHUB_REPOSITORY" || true
+          # One comment per head commit, not one per run.
+          marker="<!-- migration-guard:${HEAD} -->"
+          if ! gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
+            printf '\n%s\n' "$marker" >> "$RUNNER_TEMP/comment.md"
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          fi
 
-      # A PR from a fork gets a read-only token: it cannot be labelled, so it must not pass.
-      - name: Fail for a fork PR with findings
-        if: steps.scan.outputs.rc == '1' && env.SAME_REPO != 'true'
+      # A new push that no longer has a reason takes the label off again (it is the guard's
+      # label: do not use it as a manual hold, use a draft PR for that).
+      - name: Remove the label when nothing is found
+        if: steps.scan.outputs.rc == '0'
         run: |
-          echo "::error::The PR needs the owner (see the reasons above)"
+          has="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '[.labels[].name] | index("needs-owner") != null')"
+          if [ "$has" = "true" ]; then
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label needs-owner
+          fi
+
+      # The red verdict.
+      - name: Fail until the owner has decided
+        if: always() && steps.scan.outputs.rc == '1' && steps.approval.outputs.approved != 'true'
+        run: |
+          echo "::error::This PR needs the owner (reasons above). Owner: approve the PR, then remove the label needs-owner."
           exit 1
+
+      - name: Owner decided
+        if: steps.scan.outputs.rc == '1' && steps.approval.outputs.approved == 'true'
+        run: |
+          echo "Findings above are accepted by the owner (author or approval of ${HEAD})."

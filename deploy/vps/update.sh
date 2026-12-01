@@ -6,6 +6,7 @@
 # Usage (as deploy, on the server):  /srv/mars/repo/deploy/vps/update.sh [--skip-pull]
 #   --skip-pull   build what is checked out now, without git pull
 # Environment: BRANCH (default master), KEEP_IMAGES (default 3).
+# Takes the deploy lock (lib.sh, mars_deploy_lock): exits 1 while another update or deploy runs.
 #
 # Steps:
 #   1. git pull --ff-only in /srv/mars/repo
@@ -21,6 +22,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
+mars_deploy_lock
 
 REPO_DIR="${REPO_DIR:-$MARS_DIR/repo}"
 BRANCH="${BRANCH:-master}"
@@ -41,7 +43,26 @@ on_error() {
 }
 trap on_error ERR
 
-step() { step_name="$1"; echo; log "== $1"; }
+# MARS_STATUS_FILE (set by deploy-entry.sh) gets one public line per step: only a fixed label,
+# never the step text (which can carry paths and tags). The full text goes to stdout (the log).
+step() {
+  step_name="$1"
+  echo; log "== $1"
+  if [[ -n "${MARS_STATUS_FILE:-}" ]]; then
+    local label
+    case "${1%% *}" in
+      1/7) label="git" ;;
+      2/7) label="image build" ;;
+      3/7) label="compose files" ;;
+      4/7) label="database and backup" ;;
+      5/7) label="migrations" ;;
+      6/7) label="app restart" ;;
+      7/7) label="health check" ;;
+      *) label="step" ;;
+    esac
+    printf 'STEP %s %s\n' "${1%% *}" "$label" >>"$MARS_STATUS_FILE"
+  fi
+}
 
 [[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE (copy deploy/vps/.env.example)" >&2; exit 1; }
 [[ -s "$MARS_DIR/secrets/pg_owner_password" ]] || { echo "missing $MARS_DIR/secrets/pg_owner_password (README, install step 2)" >&2; exit 1; }
@@ -57,9 +78,9 @@ step "1/7 git pull --ff-only ($REPO_DIR, $BRANCH)"
 if [[ "$skip_pull" -eq 1 ]]; then
   echo "skipped (--skip-pull)"
 else
-  git -C "$REPO_DIR" fetch --quiet origin "$BRANCH"
+  git -C "$REPO_DIR" -c gc.auto=0 -c maintenance.auto=false fetch --quiet origin "$BRANCH" 9>&-
   git -C "$REPO_DIR" checkout --quiet "$BRANCH"
-  git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH"
+  git -C "$REPO_DIR" -c gc.auto=0 -c maintenance.auto=false merge --ff-only "origin/$BRANCH" 9>&-
 fi
 commit="$(git -C "$REPO_DIR" rev-parse --short=12 HEAD)"
 if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ]]; then
@@ -116,6 +137,10 @@ until body="$(curl -fsS -m 5 "$HEALTH_URL" 2>/dev/null)"; do
 done
 echo "Health: $body"
 
+# The release is healthy from here on: nothing below may fail the update (a failed cleanup must
+# not make deploy-entry.sh roll back a good release).
+trap - ERR
+set +e
 # Keep the newest KEEP_IMAGES tags of the app image (the running one and rollback targets).
 mapfile -t stale < <(docker image ls mars-rover-api --format '{{.Tag}} {{.CreatedAt}}' \
   | grep -v '^<none>' | sort -k2 -r | awk '{print $1}' | tail -n +"$((KEEP_IMAGES + 1))")
@@ -123,8 +148,8 @@ for tag in "${stale[@]}"; do
   [[ "$tag" == "$commit" || "$tag" == "$prev_tag" ]] && continue
   docker image rm "mars-rover-api:$tag" >/dev/null 2>&1 || true
 done
-docker image prune -f >/dev/null
+docker image prune -f >/dev/null || true
+set -e
 
-trap - ERR
 echo
 log "UPDATE OK: mars-rover-api:$commit is serving (previous: ${prev_tag:-none})"

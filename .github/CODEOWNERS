@@ -1,0 +1,42 @@
+# Paths that decide what runs on the server or what the API promises. A PR that touches any of
+# them needs a review from the owner (branch protection or ruleset: "Require review from Code
+# Owners"). GitHub reads this file from the base branch of the PR, so a PR cannot change its own
+# rules.
+# KEEP IN SYNC with is_protected() / PROTECTED_* / BINARY_SUFFIXES in
+# .github/scripts/migration_guard.py: the guard and this file are two lines of defence over the
+# same list. Change one, change the other in the same PR.
+/.github/**           @Berezozol
+/deploy/**            @Berezozol
+/Dockerfile*          @Berezozol
+/.dockerignore        @Berezozol
+/docs/API.md          @Berezozol
+/docs/LEGACY-API.md   @Berezozol
+/alembic.ini          @Berezozol
+
+# Every migration PR is reviewed by the owner (decision: the guard is the second line).
+/migrations/**        @Berezozol
+
+# migrations/env.py imports app.core.config, app.db.models and app.db.base and runs as the
+# database owner at migrate time, so Python runs these on the way. PREFIXES, not exact names:
+# Python prefers a package directory (app/core/config/__init__.py) and a compiled module
+# (app/core/config.abi3.so, app/__init__.abi3.so) over the .py file of the same name. Both the
+# file form and the directory form are listed.
+/app/__init__*        @Berezozol
+/app/__init__*/**     @Berezozol
+/app/core/__init__*   @Berezozol
+/app/core/__init__*/** @Berezozol
+/app/core/config*     @Berezozol
+/app/core/config*/**  @Berezozol
+/app/db/**            @Berezozol
+/pyproject.toml       @Berezozol
+/uv.lock              @Berezozol
+# A top-level module next to app/ can shadow a library when alembic starts from the repo root.
+/*.py                 @Berezozol
+
+# Compiled or auto-loaded files anywhere in the repository (guard: BINARY_SUFFIXES).
+*.so                  @Berezozol
+*.pyd                 @Berezozol
+*.pyc                 @Berezozol
+*.pth                 @Berezozol
+*.dll                 @Berezozol
+*.dylib               @Berezozol

@@ -40,6 +40,35 @@ log() {
   printf '%s %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$*"
 }
 
+# One deployment, update or release at a time: opens "$MARS_DIR/.deploy.lock" on fd 9 and takes
+# flock -n on it. When the lock is busy it prints a short message and exits 1 (no server paths:
+# deploy-entry.sh shows this to the public job log). The lock is held until the script exits (the
+# fd closes with the process; a child that inherited fd 9, such as the detached worker of
+# deploy-entry.sh, keeps it until it exits too).
+# Nested use: deploy-entry.sh holds the lock and runs update.sh, which calls this function again.
+# A second open of the same file would conflict with the parent's lock (flock belongs to the open
+# file description), so when an ancestor exported MARS_DEPLOY_LOCK_HELD=1 the call only re-locks the
+# inherited fd 9 (flock -n 9 on a descriptor this process already holds succeeds at once).
+# The lock file must belong to the deploy user: if root created it (sudo update.sh), opening it
+# fails with a clear message; fix with chown deploy.
+mars_deploy_lock() {
+  local lock="$MARS_DIR/.deploy.lock"
+  # Inherited lock: the variable AND fd 9 really pointing at the lock file (an unrelated fd 9, or
+  # a stale exported variable, must not pass for the lock).
+  if [[ "${MARS_DEPLOY_LOCK_HELD:-}" == "1" ]] && [[ /proc/self/fd/9 -ef "$lock" ]] && flock -n 9 2>/dev/null; then
+    return 0
+  fi
+  if ! { exec 9>>"$lock"; } 2>/dev/null; then
+    echo "cannot open the deploy lock file (it must be owned by the deploy user)" >&2
+    exit 1
+  fi
+  if ! flock -n 9; then
+    echo "another deployment or update is running; try again when it has finished" >&2
+    exit 1
+  fi
+  export MARS_DEPLOY_LOCK_HELD=1
+}
+
 # Telegram message through the same bot as the application alerts (TELEGRAM_BOT_TOKEN and
 # TELEGRAM_CHAT_ID in .env). Silent no-op without them. The token goes to curl through
 # stdin (--config -), so it is not visible in the process list.
@@ -141,8 +170,29 @@ mars_import_dataset() {
 
 # Alembic as the schema owner `mars` (one-off container `migrate`, owner password from the
 # secret file; the running app uses the restricted role mars_app).
+# The one-off container has a FIXED name: a second migration cannot start while one is alive
+# (docker refuses the name), and deploy-entry.sh can find and stop a leftover one.
+MIGRATE_NAME="${MARS_PROJECT}-migrate"
 mars_migrate() {
-  mars_compose run --rm --no-deps migrate
+  mars_compose run --rm --no-deps --name "$MIGRATE_NAME" migrate
+}
+
+# True (0) when a migrate container exists in any state (running, or created and not removed).
+mars_migrate_alive() {
+  [[ -n "$(docker ps -aq --filter "name=^${MIGRATE_NAME}\$" 2>/dev/null)" ]]
+}
+
+# Stops and removes a leftover migrate container and waits until it is gone (up to 120 s).
+# Returns 1 when it is still there. Used when a deploy times out or fails: the lock must not be
+# released while an `alembic upgrade` may still run.
+mars_migrate_stop() {
+  local deadline=$((SECONDS + ${MIGRATE_STOP_WAIT:-120}))
+  while mars_migrate_alive; do
+    docker rm -f "$MIGRATE_NAME" >/dev/null 2>&1 || true
+    (( SECONDS < deadline )) || return 1
+    sleep 2
+  done
+  return 0
 }
 
 # Create/refresh the mars_app role and its grants (idempotent). Run after every migration and

@@ -63,8 +63,11 @@ def _status(response: httpx.Response, *expected: int) -> None:
 
 
 class Smoke:
-    def __init__(self, base_url: str, timeout: float) -> None:
+    def __init__(self, base_url: str, timeout: float, public_url: str | None = None) -> None:
         self.base_url = base_url.rstrip("/")
+        # What /llms.txt must contain: the public address, which differs from base_url when the
+        # server tests itself over a private address (PUBLIC_BASE_URL is set in its .env).
+        self.public_url = (public_url or base_url).rstrip("/")
         self.https = urlsplit(self.base_url).scheme == "https"
         self.client = httpx.Client(
             base_url=self.base_url,
@@ -129,9 +132,9 @@ class Smoke:
         r = self.get("/llms.txt")
         _status(r, 200)
         _expect(
-            self.base_url in r.text,
-            f"/llms.txt does not contain {self.base_url}: PUBLIC_BASE_URL unset or wrong "
-            "(when smoke-testing a local address against a production .env this is expected)",
+            self.public_url in r.text,
+            f"/llms.txt does not contain {self.public_url}: PUBLIC_BASE_URL unset or wrong "
+            "(testing a private address: pass --public-url with the public one)",
         )
         return ""
 
@@ -257,12 +260,16 @@ def main(argv: list[str] | None = None) -> int:
         help="also GET the full-size Opportunity image (PDS download and conversion, slow)",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="seconds per request")
+    parser.add_argument(
+        "--public-url",
+        help="address /llms.txt must contain (default: base_url); for tests over a private address",
+    )
     args = parser.parse_args(argv)
 
     if urlsplit(args.base_url).scheme not in ("http", "https"):
         parser.error("base_url must start with http:// or https://")
 
-    smoke = Smoke(args.base_url, args.timeout)
+    smoke = Smoke(args.base_url, args.timeout, args.public_url)
     print(f"Smoke test of {smoke.base_url}")
     redirect_name = "v1 trailing slash -> 307" + (" to https" if smoke.https else "")
     checks: list[tuple[str, Callable[[], str]]] = [
