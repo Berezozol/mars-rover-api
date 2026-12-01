@@ -113,6 +113,14 @@
 	}
 }
 
+# Content-Security-Policy of the web interface pages (see "4. Everything else" in the site block).
+# Argument: the name of a request matcher of the caller. Imported by the site block and by the
+# shell page of handle_errors, so that both carry the same policy.
+(web_csp) {
+	header {args[0]} ?Content-Security-Policy "frame-ancestors 'none'"
+		header {args[0]} ?Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+}
+
 # The app on the loopback port. One definition for every place that proxies to it.
 (to_app) {
 	reverse_proxy 127.0.0.1:8000 {
@@ -131,8 +139,9 @@
 			# client that reads slowly hold every slot until the write timeout, and everybody else
 			# waits (stand test of 2026-11-26). The ceiling is uvicorn's
 			# (UVICORN_LIMIT_CONCURRENCY 384, a 503 above it); the per-client limits are the app's
-			# own (API paths), nftables (connections) and the static handler above (the web
-			# interface never reaches the app).
+			# own (API paths, page paths: RATE_LIMIT_PAGE_CONCURRENT), nftables (connections) and
+			# the static handlers (assets and top-level files never reach the app; page navigations
+			# do).
 			# No keep-alive to the app: Caddy sends `Connection: close` and uvicorn closes the
 			# connection as soon as it has written the response. With keep-alive, a client that
 			# never reads a response of 100-200 KB (it fits into the kernel buffers, so the app has
@@ -189,20 +198,25 @@ solindex.net, api.solindex.net {
 			max_size 64KB
 		}
 
-		# The Sol Index files are served by Caddy itself, from the build that came out of the
-		# app image of the running release (compose.yml: ./www -> /srv/www; update.sh and
-		# publish-frontend.sh point the `current` link at it). A static file never takes a slot
-		# of the app, so a slow reader of a big asset cannot starve the API. This reproduces
-		# app/api/frontend.py (FrontendFallback); keep both in step:
+		# Sol Index files: Caddy serves the ASSETS and the top-level files itself, from the build
+		# that came out of the app image of the running release (compose.yml: ./www -> /srv/www;
+		# update.sh and publish-frontend.sh point the `current` link at it). A static file never
+		# takes a slot of the app, so a slow reader of a big asset cannot starve the API. The pages
+		# (index.html: `/` and every other path of the site) are the APP's: it knows the route list
+		# of the build (routes.json) and answers 200 for a route and a real 404 for anything else,
+		# both with the same index.html. The app reads the same www/current (compose.yml mounts it
+		# into both containers). This reproduces app/api/frontend.py (FrontendFallback); keep both
+		# in step:
 		#  - only GET and HEAD, and only paths that are not reserved by the app (api, mars-photos,
 		#    health, docs, redoc, openapi.json, developers, llms.txt; exact, case-sensitive as in
 		#    the app: /API/x is the web interface there too). Everything else, other methods
 		#    included, goes to the app;
 		#  - /assets/<file>: the file, immutable cache; a missing file goes to the app (its JSON 404);
-		#  - a top-level file of the build (favicon.svg, robots.txt): the file, 1 hour;
-		#  - any other path: index.html (the single-page app), no-cache, with a validator;
+		#  - a top-level file of the build (favicon.svg, robots.txt, routes.json): the file, 1 hour;
+		#  - any other path: the app (index.html with 200 or 404, no-cache, ETag; compressed by the
+		#    app: gzip only, Caddy does not add zstd to app responses);
 		#  - no index.html in the build directory (no release published yet, broken link): nothing
-		#    here matches and the app serves the interface itself, as it does without Caddy.
+		#    here matches and everything goes to the app, as it does without Caddy.
 		@static {
 			method GET HEAD
 			not path_regexp ^/(?:api|mars-photos|health|docs|redoc|openapi\.json|developers|llms\.txt)(?:/|$)
@@ -248,13 +262,9 @@ solindex.net, api.solindex.net {
 				file_server
 			}
 
+			# Pages: the app decides 200 or 404 (see the comment above @static).
 			handle {
-				# `/` rather than /index.html: file_server redirects an index file name to its
-				# directory. It adds ETag and Last-Modified and answers If-None-Match with 304.
-				rewrite * /
-				header Cache-Control "no-cache"
-				encode zstd gzip
-				file_server
+				import to_app
 			}
 		}
 
@@ -266,20 +276,23 @@ solindex.net, api.solindex.net {
 	# NO `encode` for responses of the app, on purpose: the application compresses (gzip)
 	# itself, and the rate limit prices v1 responses by their compressed size. A second
 	# compression layer would change the cost of responses and double-encode. `encode` is used
-	# only inside the static-file handlers above, whose files the app never sees.
+	# only inside the static-file handlers above, whose files the app never sees. The pages
+	# (index.html) come from the app too, so they are gzip, not zstd.
 
 	header {
 		# 1 year since 2026-11-22 (owner's decision; it started at 300 s). To back out, serve
 		# "max-age=0" until browsers have revisited the site.
 		# No includeSubDomains/preload until every subdomain of solindex.net is on HTTPS.
 		Strict-Transport-Security "max-age=31536000"
-		# Defence in depth for the web interface; harmless for API clients. `?` sets a header
-		# only when the application did not set it itself.
-		?X-Content-Type-Options nosniff
-		?Referrer-Policy strict-origin-when-cross-origin
 		-Server
 		-Via
 	}
+	# Defence in depth for the web interface; harmless for API clients. `?` sets a header only
+	# when the application did not set it itself. One directive per `?` header, NOT one block:
+	# Caddy merges the `?` defaults of a block into one condition, and the app already sets
+	# nosniff on some paths (/developers, /llms.txt), which would drop Referrer-Policy there.
+	header ?X-Content-Type-Options nosniff
+	header ?Referrer-Policy strict-origin-when-cross-origin
 
 	# Content-Security-Policy by kind of response (matchers are mutually exclusive; `?` keeps a
 	# policy the application sets itself, it sets none today).
@@ -313,14 +326,52 @@ solindex.net, api.solindex.net {
 	@csp_web {
 		not path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt /docs /docs/* /redoc /redoc/*
 	}
-	header @csp_web ?Content-Security-Policy "frame-ancestors 'none'"
-	header @csp_web ?Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+	import web_csp @csp_web
 
 	# JSON access log to stdout (docker logs, json-file rotation 5 x 10 MB). The client
 	# address is `request.remote_ip`: CHECK on the rehearsal that it is the real address for
 	# both IPv4 and IPv6 clients, and that the app's access log shows the same address
 	# (not 172.28.0.1 / 127.0.0.1): README, "Checks after a rollout".
 	import access_log
+
+	# The app is down (recreated by update.sh, crashed) or does not answer: a page navigation
+	# gets the web interface shell from Caddy's own files with status 503 instead of an empty
+	# 502, so the visitor sees the interface's own "try again" instead of a blank page. Only
+	# page paths (GET/HEAD, not reserved by the app, not /assets, not a file name with an
+	# extension) and only when the build exists; API, docs and asset errors stay as they are.
+	# Not covered: a 503 that uvicorn itself sends above its ceiling is a response of the
+	# upstream, not an error here. The site-level `header` rules do not run in this route, so
+	# the headers of the pages are repeated (HSTS, nosniff, Referrer-Policy, CSP).
+	handle_errors {
+		@page_down {
+			expression {err.status_code} in [502, 503, 504]
+			method GET HEAD
+			not path_regexp ^/(?:api|mars-photos|health|docs|redoc|openapi\.json|developers|llms\.txt)(?:/|$)
+			not path_regexp ^/assets/
+			not path_regexp \.[A-Za-z0-9]+$
+			file {
+				root /srv/www/current
+				try_files /index.html
+			}
+		}
+		handle @page_down {
+			root * /srv/www/current
+			rewrite * /
+			header Cache-Control "no-store"
+			header Retry-After "5"
+			# The site-level `header -Server` does not run in this route: strip it here.
+			header -Server
+			header -Via
+			header Strict-Transport-Security "max-age=31536000"
+			header ?X-Content-Type-Options nosniff
+			header ?Referrer-Policy strict-origin-when-cross-origin
+			import web_csp @page_down
+			encode zstd gzip
+			file_server {
+				status 503
+			}
+		}
+	}
 }
 
 www.solindex.net {

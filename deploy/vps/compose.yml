@@ -125,14 +125,25 @@ services:
       # the application sees the request. Open connections count too, idle keep-alive ones
       # of Caddy included (closed by uvicorn after 5 s). Caddy does not cap its connections to
       # the app (a cap let one slow reader hold every slot, deploy/README.md, "Edge limits"),
-      # so this is the ceiling for everything that reaches the app. The web interface files
-      # do not count against it: Caddy serves them itself.
+      # so this is the ceiling for everything that reaches the app. The web interface assets
+      # and top-level files do not count against it (Caddy serves them itself); page
+      # navigations do (the app decides 200 or 404 for them).
       UVICORN_LIMIT_CONCURRENCY: ${UVICORN_LIMIT_CONCURRENCY:-384}
+      # The web interface build the app serves: the same directory Caddy serves assets from
+      # (www/current, a link that update.sh and publish-frontend.sh switch). Fixed here because
+      # it must match the mount below; not a .env setting. The app checks that the build exists
+      # when it starts: update.sh links `current` before it recreates the app. Without a build
+      # the app serves the developer page at / and a build published later is seen only after
+      # `docker compose up -d --force-recreate app`.
+      FRONTEND_DIST_DIR: /srv/www/current
     # Cache of converted Spirit/Opportunity full-size images (MER_IMAGE_CACHE_*, see .env).
     # Named volume, so that uid 10001 (user app) can write to it; it can be deleted at any
     # time (images are converted again on demand).
     volumes:
       - mer_images:/app/data/mer-images
+      # Read-only, same path as in Caddy, so the relative link www/current resolves the same way.
+      # The files are world-readable (mars_stage_frontend: go+rX), the app runs as uid 10001.
+      - ./www:/srv/www:ro
     # The image is not written to at runtime: the only writable places are the cache volume
     # and /tmp. If something in a new release needs another path, the app fails with
     # "Read-only file system" in the log: add the path here (or drop read_only).

@@ -20,6 +20,19 @@ mars_compose() {
   docker compose -p "$MARS_PROJECT" -f "$COMPOSE_FILE" --project-directory "$MARS_DIR" "$@"
 }
 
+# One release operation at a time: update.sh and publish-frontend.sh both move www/current and
+# recreate the app, so running them together could leave the link and the app out of step. The
+# lock is flock(1) on $MARS_DIR/.deploy.lock, held on file descriptor 9 until the script exits;
+# the second one refuses at once (no waiting). The scripts do not call each other (they share
+# these functions), so there is no self-deadlock. Call it once, near the top, before any change.
+mars_deploy_lock() {
+  exec 9>"$MARS_DIR/.deploy.lock" || return 1
+  flock -n 9 || {
+    echo "another update.sh or publish-frontend.sh is running (lock $MARS_DIR/.deploy.lock): wait for it" >&2
+    exit 1
+  }
+}
+
 # Checks that every third-party image of the stack is pinned by digest (README, "Pin images").
 # Usage: mars_require_pinned_images [--warn] [compose file]
 #   default file: the live $COMPOSE_FILE; update.sh passes the file of the clone, before it is

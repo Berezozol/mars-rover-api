@@ -17,8 +17,10 @@
 #   5. migrations as the owner role in a one-off container with the NEW image (the old app
 #      keeps serving), then db-roles.sql (grants of the restricted role mars_app)
 #   6. link www/current -> <commit>, APP_TAG=<commit> in .env, recreate app, start/reload caddy
-#   7. wait for /health, check that Caddy and the app serve the same index.html, remove old
+#   7. wait for /health, check the web interface through Caddy (index.html, an asset, 404), remove old
 #      images and their staged web interface files
+# Holds the lock $MARS_DIR/.deploy.lock (flock, see mars_deploy_lock in lib.sh) for the whole run,
+# the same one publish-frontend.sh takes: they refuse to run together.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,6 +32,8 @@ BRANCH="${BRANCH:-master}"
 KEEP_IMAGES="${KEEP_IMAGES:-3}"
 HEALTH_URL="http://127.0.0.1:8000/health"
 HEALTH_TIMEOUT=120
+
+mars_deploy_lock
 
 skip_pull=0
 [[ "${1:-}" == "--skip-pull" ]] && skip_pull=1
@@ -137,16 +141,38 @@ done
 docker image prune -f >/dev/null
 mars_prune_frontend
 
-# The interface is served by Caddy from www/current; the app has the same files inside its
-# image. Checked after the clean-up above, so that a clean-up gone wrong is caught. A different index.html means the link and the running image disagree. The site keeps
-# working (Caddy serves one complete release), so this only warns.
+# Web interface after the switch (site-404 spec, AC-10). Caddy serves assets and top-level
+# files from www/current; the pages (index.html) are the app's, from the same directory, and the
+# app answers 200 for a route of the build and 404 for any other path. Checked through Caddy
+# (--resolve to this host) after the clean-up above. Kept from the old check: the index.html
+# from the app and through Caddy must be identical (the proxy changes nothing in the page). The
+# site keeps working whatever the result, so this only warns (log and Telegram).
+edge() { curl -sk -m 10 --resolve solindex.net:443:127.0.0.1 "$@"; }
+code() { edge -o /dev/null -w '%{http_code}' "https://solindex.net$1" || true; }
+site_problems=""
 app_index="$(curl -fsS -m 10 http://127.0.0.1:8000/ 2>/dev/null || true)"
-edge_index="$(curl -fsSk -m 10 --resolve solindex.net:443:127.0.0.1 https://solindex.net/ 2>/dev/null || true)"
-if [[ -n "$app_index" && "$app_index" == "$edge_index" ]]; then
-  echo "Web interface: Caddy and the app serve the same index.html"
+edge_index="$(edge -f https://solindex.net/ || true)"
+if [[ -z "$app_index" || "$app_index" != "$edge_index" ]]; then
+  site_problems+=" index.html differs between the app and Caddy, or one did not answer;"
+fi
+asset="$(printf '%s' "$edge_index" | grep -oE 'src="/assets/[^"]+\.js"' | head -n 1 | sed -e 's/^src="//' -e 's/"$//' || true)"
+if [[ -z "$asset" || "$(code "$asset")" != "200" ]]; then
+  site_problems+=" the asset referenced by index.html (${asset:-none found}) is not 200;"
+fi
+# routes.json is looked for on disk: the app answers 200 with index.html for ANY missing
+# top-level file, so its HTTP status says nothing about whether the build has it.
+if [[ -f "$WWW_DIR/current/routes.json" ]]; then
+  # The build lists its routes: an unknown path must be a real 404, a route a 200.
+  [[ "$(code /nope)" == "404" ]] || site_problems+=" /nope is not 404 (is the app older than the build's routes.json?);"
+  [[ "$(code /rovers/curiosity/timeline)" == "200" ]] || site_problems+=" /rovers/curiosity/timeline is not 200;"
 else
-  log "WARNING: Caddy and the app serve different index.html, or Caddy did not answer: check $WWW_DIR/current and the Caddy log"
-  notify "update: Caddy and the app serve different web interface files after $commit"
+  log "NOTE: $WWW_DIR/current has no routes.json: the 404 checks are skipped (every unknown path answers 200 by design; README, \"Site 404 release\"). Expected until the frontend with routes.json is published."
+fi
+if [[ -z "$site_problems" ]]; then
+  echo "Web interface: pages, asset and (when routes.json exists) 404 checks are fine"
+else
+  log "WARNING: web interface check:$site_problems check $WWW_DIR/current, the app log and the Caddy log"
+  notify "update: web interface check after $commit failed:$site_problems"
 fi
 
 trap - ERR

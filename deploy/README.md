@@ -118,7 +118,7 @@ Contabo): explicit A/AAAA for the apex, `api` and `www` (no wildcard since 2026-
 | Host | Serves |
 |---|---|
 | `api.solindex.net` | the API (v1, v2, `/health`, `/developers`, `/llms.txt`) |
-| `solindex.net` | Sol Index (its files are served by Caddy from `/srv/mars/www`, the app serves them only as a fallback); the API paths work here too |
+| `solindex.net` | Sol Index (assets and top-level files are served by Caddy from `/srv/mars/www`; the pages, `index.html`, by the app from the same directory: `200` for a route of the build, a real `404` for any other path); the API paths work here too |
 | `www.solindex.net` | `301` to `https://solindex.net{uri}` |
 
 Done once by hand on 2026-11-22 and recorded in `deploy/vps/bootstrap.sh` (idempotent): user
@@ -144,10 +144,10 @@ Files in `deploy/vps/`:
 |---|---|
 | `compose.yml` | project `mars`: `db` (Postgres 16 tuned for 12 GB, memory limit 4 GB), `app` (`mars-rover-api:<commit>`, `127.0.0.1:8000`, 3 GB, read-only root file system), `migrate` (one-off Alembic as the owner role), `caddy` (host network, minimal capabilities); fixed subnet `172.28.0.0/24`; volumes `mars_pgdata`, `mars_mer_images`, `mars_caddy_data` |
 | `db-roles.sql` | idempotent creation of the restricted role `mars_app` and its grants |
-| `Caddyfile` | HTTPS, one upstream for both hosts, `www` redirect, admin closed (404), `/docs`, `/redoc`, `/openapi.json` of the site host redirected to the API host, unknown Host aborted (`strict_sni_host` and catch-all sites), URL/header/body limits, timeouts, HSTS, Content-Security-Policy per kind of response, no `Server`/`Via`, the web interface files served by Caddy itself (compressed there; nothing else is compressed by Caddy), JSON logs without credentials |
+| `Caddyfile` | HTTPS, one upstream for both hosts, `www` redirect, admin closed (404), `/docs`, `/redoc`, `/openapi.json` of the site host redirected to the API host, unknown Host aborted (`strict_sni_host` and catch-all sites), URL/header/body limits, timeouts, HSTS, Content-Security-Policy per kind of response, no `Server`/`Via`, the web interface assets and top-level files served by Caddy itself (compressed there; nothing else is compressed by Caddy, the pages come from the app), JSON logs without credentials |
 | `.env.example` | all variables of the VPS `.env` |
 | `update.sh` | pull, build, copy compose/Caddyfile, stage the web interface files, backup, migrate, activate the files, restart, health check |
-| `publish-frontend.sh` | `publish-frontend.sh <tag>`: Caddy serves the web interface of that image (after a rollback of the app); without arguments it lists the staged releases |
+| `publish-frontend.sh` | `publish-frontend.sh <tag>`: Caddy and the app serve the web interface of that image, and the app is recreated to read it (after a rollback of the app); without arguments it lists the staged releases |
 | `backup.sh`, `restore.sh`, `verify-backup.sh` | weekly dump (4 kept), pre-update dump (3 kept) and pre-import dump (2 kept) with `.sha256`, restore, weekly restore test |
 | `pull-backup.ps1` | runs on the owner's Windows computer: downloads the newest verified dump (size and SHA-256 checked), keeps 12 |
 | `host-check.sh` | disk, memory, containers, `/health`, HTTPS, backup age -> Telegram |
@@ -333,18 +333,28 @@ Each step must succeed before the next; on failure the script names the step, se
 message and rolls nothing back. The old app keeps serving until step 6 (migrations run as the
 owner role in a one-off container with the new image, then `db-roles.sql` is applied). Old images are kept: the newest 3.
 
-**The web interface and releases.** Caddy serves the Sol Index files itself, from
-`/srv/mars/www/current`, a relative link to `/srv/mars/www/<tag>/`: the copy of
-`/app/frontend/dist` taken out of the image `mars-rover-api:<tag>`. `update.sh` copies the new
-release into `www/<commit>` in step 3 (nothing changes for visitors, a failure stops the update
+**The web interface and releases.** The Sol Index build lives in `/srv/mars/www/current`, a
+relative link to `/srv/mars/www/<tag>/`: the copy of `/app/frontend/dist` taken out of the image
+`mars-rover-api:<tag>`. The directory is mounted read-only into BOTH Caddy and the app
+(`FRONTEND_DIST_DIR=/srv/www/current`, fixed in `compose.yml`). Caddy serves `/assets/*` and the
+top-level files (`favicon.svg`, `robots.txt`, `routes.json`) itself; every page path (`/` and any
+other path of the site) goes to the app, which answers `200` with `index.html` for a route listed in
+the build's `routes.json` and `404` (same `index.html`) for anything else. `update.sh` copies the
+new release into `www/<commit>` in step 3 (nothing changes for visitors, a failure stops the update
 before the database is touched), and in step 6 renames the link to it just before the app is
 recreated. The rename is atomic and Caddy needs no reload; `index.html` and `/assets` always
-come from one directory, so a release cannot leave Caddy serving assets of another version than
-its `index.html`. Step 7 compares the `index.html` that Caddy serves with the one the app serves
-and warns (log and Telegram) if they differ. Directories whose image has been deleted (the
+come from one directory, so a release cannot leave the site serving assets of another version than
+its `index.html`. Step 7 checks the result through Caddy: `index.html` from the app and through
+Caddy identical, the asset that `index.html` references answers `200`, and, when the build has a
+`routes.json`, `/nope` answers `404` and `/rovers/curiosity/timeline` `200`; a failure warns (log
+and Telegram) and does not roll anything back. Directories whose image has been deleted (the
 newest 3 images are kept) are removed at the end of the update; the active one never is.
 If `www/current/index.html` is missing (nothing published yet, a broken link), Caddy passes
-everything to the app, which serves the interface itself: slower under load, but never an error.
+everything to the app, which serves the interface itself from the build it finds at its start (or
+the developer page when there is none). The app looks for the build when it STARTS: on a first
+install `update.sh` links `current` before it starts the app, so the order is right; after a
+`publish-frontend.sh` run, until the app follows a changed link by itself (see "Site 404 release"),
+`publish-frontend.sh` recreates it for you (temporary, until AC-8).
 A browser that holds an `index.html` of the previous release and asks for one of its old hashed
 files after the switch gets the app's 404 for that file until it reloads the page (the same as
 before this change: only the running release's files exist).
@@ -357,12 +367,12 @@ web interface files of the same tag:
 cd /srv/mars
 docker image ls mars-rover-api                        # pick the previous tag
 sed -i 's/^APP_TAG=.*/APP_TAG=<previous-tag>/' .env
-docker compose up -d app
-/srv/mars/repo/deploy/vps/publish-frontend.sh <previous-tag>   # Caddy serves that release's files
+/srv/mars/repo/deploy/vps/publish-frontend.sh <previous-tag>   # links the build and recreates the app
+docker compose up -d app                                       # (a no-op after the script; explicit for the image tag)
 ```
 
-Forgetting the last line is not an outage (Caddy keeps serving a complete newer release of the
-interface, which talks to the older API), but the two then differ; `publish-frontend.sh` without
+Forgetting the `publish-frontend.sh` line is not an outage (the site keeps serving a complete newer
+release of the interface, which talks to the older API), but the two then differ; `publish-frontend.sh` without
 arguments shows the active release, `curl -s http://127.0.0.1:8000/ | cmp - <(curl -sk --resolve solindex.net:443:127.0.0.1 https://solindex.net/)`
 must print nothing.
 
@@ -370,6 +380,96 @@ Changing the Caddyfile alone: edit it in the repository, run `update.sh --skip-p
 the image again, which is fast from the cache; copies the Caddyfile and reloads Caddy after
 `caddy validate`), or by hand
 `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`.
+
+**Site 404 release (unknown site paths answer a real HTTP 404).** The app decides `200` or `404`
+for every page path from the build's `routes.json`; Caddy passes page paths to the app and keeps
+serving `/assets/*` and top-level files (`routes.json` among them: it only lists public routes, so
+it is public, cached for 1 hour like `favicon.svg`). Three parts, in THIS order, each a normal
+`update.sh` run of a commit; every step is safe to stop after, and each has its own check and
+rollback. (All three in one commit is also safe: `update.sh` links the new build and recreates the
+app in step 6, before it reloads Caddy; the visitor sees old Caddy + new app for a few seconds,
+which is the state of step 1.) Run the checks on the server as `deploy`.
+
+Where each part lives in git: step 1 is the commit of the backend change (`routes.json` support in
+`app/api/frontend.py`) TOGETHER with the `compose.yml` mount and `FRONTEND_DIST_DIR`; step 2 is the
+commit whose `frontend/` emits `routes.json`; step 3 is the commit with the new `Caddyfile`. If the
+deploy files (mount, Caddyfile) reach the server BEFORE the backend change, the app is still the old
+one: it ignores `routes.json`, every page path answers `200` (as before this release), the
+`update.sh` step 7 and `smoke.py` 404 checks skip or warn, and nothing breaks. If the new Caddyfile
+runs with an app that has no `routes.json` support, all pages are `200` and `/nope` is `200`: the
+state before the release.
+
+1. **App.** `/srv/mars/repo/deploy/vps/update.sh`. The app is recreated (Caddy is not). The build
+   still has no `routes.json`.
+   Check: `cd /srv/mars && docker compose exec app printenv FRONTEND_DIST_DIR` prints
+   `/srv/www/current`; `docker compose exec app ls /srv/www/current` shows `index.html`, `assets`
+   (the files are `go+rX`, the app runs as uid 10001); `docker compose logs app | grep "Serving the web interface"`;
+   `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/nope` prints `200` (no
+   `routes.json` yet: the old behaviour, by design); `update.sh` step 7 logs a visible "NOTE: ...
+   no routes.json: the 404 checks are skipped" and no warning; `python deploy/smoke.py https://solindex.net`
+   passes and reports the 404 check as skipped.
+   Rollback: `git revert` the commit (or check out the previous one) and `update.sh --skip-pull`.
+2. **Frontend with `routes.json`.** `update.sh` after the commit whose `frontend/dist` has
+   `routes.json`. Check, bypassing Caddy: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/nope`
+   prints `404`, `.../rovers/curiosity/timeline` prints `200`, `.../Search` prints `404`; `curl -s
+   http://127.0.0.1:8000/nope | cmp - <(curl -s http://127.0.0.1:8000/)` prints nothing (same
+   `index.html`); `curl -s https://solindex.net/routes.json` is JSON with `"version": 1`. Through
+   Caddy `https://solindex.net/nope` is still `200` here (the old Caddyfile serves `index.html` itself):
+   expected until step 3. Step 7 of `update.sh` runs the 404 checks (the file is on disk now) and
+   warns "/nope is not 404" while Caddy is still the old one: expected in this staged order, not in
+   the single-commit one.
+   Rollback: `publish-frontend.sh <previous-tag>` (it also recreates the app, which reads the build
+   at its start), or the previous commit and `update.sh --skip-pull`.
+   **Before step 3: the client address must be real.** From step 3 on every page navigation reaches
+   the app and falls under `RATE_LIMIT_PAGE_CONCURRENT` (16 concurrent requests PER ADDRESS). If the
+   app sees the proxy address instead of the visitors (wrong `FORWARDED_ALLOW_IPS`), the whole site
+   shares one counter of 16 and visitors get a JSON `429`. Read-only check, on the server as `deploy`:
+   `cd /srv/mars && docker compose exec app printenv FORWARDED_ALLOW_IPS` prints `172.28.0.1` (or the
+   exact peer address you set), then `curl -s https://api.solindex.net/health >/dev/null` from your
+   own machine and `docker compose logs --tail 5 app`: the access log must show YOUR public address,
+   not `172.28.0.1` or `127.0.0.1`. If it shows the proxy address, fix `FORWARDED_ALLOW_IPS` first
+   ("Decisions", "Checks after a rollout") and do not do step 3. Visitors behind one NAT or one
+   company address share the 16 (they count as one address); that is the limit working as designed.
+3. **Caddy.** A normal `update.sh` (it pulls the commit with the new `Caddyfile`, then copies it, runs
+   `caddy validate` and `caddy reload`; `--skip-pull` would NOT bring it).
+   Check from outside: `curl -sI https://solindex.net/nope` `404`, `curl -sI
+   https://solindex.net/rovers/curiosity/timeline` `200`, both with `Content-Type: text/html`,
+   `Cache-Control: no-cache`, `ETag`, `Content-Encoding: gzip` when you send `Accept-Encoding: gzip`,
+   and HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` and
+   `Content-Security-Policy-Report-Only` on both; `curl -sI https://solindex.net/assets/<file from index.html>`
+   `200` with `immutable`; `https://api.solindex.net/nope` the same as the site host (the API host
+   serves the interface too); `curl -sI https://solindex.net/api/v2/admin/sync/runs` `404`;
+   `python deploy/smoke.py --require-site-404 https://solindex.net` passes with the 404 check
+   running (it also sends three raw path-traversal probes, `/assets/../../etc/passwd`, `/%2e%2e/%2e%2e/etc/passwd`,
+   `/assets/..%2f..%2fetc%2fpasswd`: never file content, and `404` once `routes.json` is published or with the flag). From this step on ALWAYS use `--require-site-404` (also in later routine smoke runs): a
+   frontend that stops emitting `routes.json` then fails the check instead of being skipped. The
+   Caddy log should show the page requests proxied (`/nope` with `status` 404 from the app).
+   Rollback: the previous `Caddyfile` (`git revert`, `update.sh --skip-pull`) or, at once, `cp` the
+   old file over `/srv/mars/Caddyfile` and
+   `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`; the site is back on Caddy
+   serving `index.html` with `200` for every path.
+
+**The shell when the app is down.** `update.sh` recreates the app (step 6), and the app can crash
+or reach the uvicorn ceiling: page navigations then reach nobody. For a page path (GET/HEAD, not
+reserved by the app, not `/assets`, no file extension) and a connection error or a 502/503/504 from
+Caddy itself, the Caddyfile (`handle_errors`) serves the build's `index.html` from Caddy's own files
+with status `503`, `Cache-Control: no-store`, `Retry-After: 5` and the site's security headers
+(repeated there, because the site-level `header` rules do not run in the error route). API,
+`/docs`, `/health`, `/assets` and file-name paths keep Caddy's empty `502`. NOT covered: a `503` that
+uvicorn itself sends above its ceiling is a response of the upstream, not an error in Caddy; visitors
+get uvicorn's plain-text `503` then. Stand check (stub upstream, Caddy 2.10): upstream stopped, a
+page path gives `503` + the shell, `/api/...`, `/assets/missing.js`, `/health` give `502`; upstream
+up, `404` and `200` pass through untouched.
+
+Accepted behaviours: `/index.html` is no longer a `200` once the app has `routes.json` (it is not a
+route: `404` with the same page). `@top` in the Caddyfile serves ANY top-level file of the build, so
+`frontend/public` must not contain dotfiles or other files that should not be public. What is lost:
+the pages are compressed by the app (gzip), no longer by Caddy (zstd): a client that accepts zstd
+and gzip gets gzip, a few KB bigger; one that accepts only zstd gets the page uncompressed. The page
+paths cost an app connection each (see "Edge limits", "Concurrency"). Until the app follows a
+changed `www/current` link by itself (AC-8 of the site 404 spec, backend) `publish-frontend.sh`
+recreates the app for you (temporary, marked in the script), and a build published when the app
+started without one is seen only after such a restart.
 
 ### 3. Backups and restore
 
@@ -487,9 +587,9 @@ machine has both.
 | Real hosts still work | `curl -sI http://api.solindex.net/health` and `curl -sI http://solindex.net/`, then `curl -sI https://api.solindex.net/health` | `308` to `https://...`, then `200`; no new certificate is requested (`docker compose logs caddy \| grep -i obtain` shows nothing new) |
 | Docs only on the API host | `curl -sI https://solindex.net/docs`, `.../redoc`, `.../openapi.json`; then `curl -sI https://api.solindex.net/docs` | `302` with `location: https://api.solindex.net/...`; `200` with a `content-security-policy` that names `cdn.jsdelivr.net`. Open `https://api.solindex.net/docs` and `/redoc` in a browser: both render and "Try it out" works (a blank page means the policy blocks something: the console names it; `Caddyfile`, blocks `@csp_docs`/`@csp_redoc`) |
 | One compression layer | `curl -sI -H 'Accept-Encoding: gzip' https://api.solindex.net/api/v1/rovers` | a single `content-encoding: gzip` (from the app) |
-| Web interface from Caddy | `curl -sI -H 'Accept-Encoding: gzip' https://solindex.net/assets/<file>.js` (name from `docker compose exec caddy ls /srv/www/current/assets`), `curl -sI https://solindex.net/sol/100`, `curl -sI https://solindex.net/favicon.svg`; `docker compose logs --tail 5 app` after them | assets: `cache-control: public, max-age=31536000, immutable`, `content-encoding: gzip` (or `zstd`), `content-type: text/javascript; charset=utf-8`; `/sol/100` (any other path): `200`, `content-type: text/html; charset=utf-8`, `cache-control: no-cache`, an `etag` (a second request with `If-None-Match` gets `304`), plus the CSP headers of "Content-Security-Policy"; `favicon.svg`: `max-age=3600`. None of these requests appears in the app log |
+| Web interface: assets from Caddy, pages from the app | `curl -sI -H 'Accept-Encoding: gzip' https://solindex.net/assets/<file>.js` (name from `docker compose exec caddy ls /srv/www/current/assets`), `curl -sI https://solindex.net/rovers/curiosity/timeline`, `curl -sI https://solindex.net/nope` (`404` once the build has `routes.json`), `curl -sI https://solindex.net/favicon.svg`; `docker compose logs --tail 5 app` after them | assets: `cache-control: public, max-age=31536000, immutable`, `content-encoding: gzip` (or `zstd`), `content-type: text/javascript; charset=utf-8`; `/sol/100` (not a route: since the site 404 release a `404`; use `/rovers/curiosity/timeline` for a `200`): `content-type: text/html; charset=utf-8`, `cache-control: no-cache`, an `etag` (a second request with `If-None-Match` gets `304`), plus the CSP headers of "Content-Security-Policy"; `favicon.svg`: `max-age=3600`. The asset and `favicon.svg` requests do not appear in the app log; the page requests do (the app answers them, gzip, no zstd) |
 | Web interface: app routes untouched | `curl -s -o /dev/null -w '%{http_code}\n' https://solindex.net/api/v2/nope`, `.../assets/nope.js`, `.../assets/`, `https://api.solindex.net/developers`, `.../llms.txt`, `.../health` | the app's answers (JSON `404` for the first three, `200` for the rest: they do appear in the app log) |
-| Active release | `readlink /srv/mars/www/current`; `curl -s http://127.0.0.1:8000/ \| cmp - <(curl -sk --resolve solindex.net:443:127.0.0.1 https://solindex.net/)` | the tag of `APP_TAG` in `.env`; `cmp` prints nothing (the app and Caddy serve the same `index.html`) |
+| Active release | `readlink /srv/mars/www/current`; `curl -s http://127.0.0.1:8000/ \| cmp - <(curl -sk --resolve solindex.net:443:127.0.0.1 https://solindex.net/)` | the tag of `APP_TAG` in `.env`; `cmp` prints nothing (the page from the app and through Caddy is the same `index.html`) |
 | HTTP/1.1 only | `curl -sI --http1.1 https://api.solindex.net/health \| head -1`; `curl -sIv --http2 https://api.solindex.net/health 2>&1 \| grep -i -E 'ALPN|HTTP/'` (a curl built with HTTP/2) | `HTTP/1.1 200`; ALPN `http/1.1` (the client offers h2, the server picks http/1.1), response `HTTP/1.1`. `openssl s_client -alpn h2 -connect api.solindex.net:443 </dev/null 2>&1 \| grep -i -E 'ALPN\|alert'` shows no accepted protocol / a `no application protocol` alert |
 | No h2c on port 80 | `printf 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n' \| nc -w 3 api.solindex.net 80 \| head -c 20 \| xxd` | no bytes come back (HTTP/2 `SETTINGS` bytes `00 00 .. 04` mean `servers :80 { protocols h1 }` is missing) |
 | Client address and TLS state intact | `curl -s https://api.solindex.net/health`, then `docker compose logs --tail 2 caddy` and `docker compose logs --tail 2 app` | the Caddy access entry has `"tls":{"version":772,...,"server_name":"api.solindex.net"}` (not `version:0`, not an empty `server_name`) and your address; the app log shows the same address. `version:0` means h1-only mode (`protocols h1`) crept in: revert |
@@ -666,11 +766,11 @@ section).
 
 | Layer | Covers | Where |
 |---|---|---|
-| Caddy | slow or oversized requests: header 10 s, body 30 s, URL 4096 characters, headers 16 KB, body 64 KB; the web interface files (`/`, `/assets/*`, `favicon.svg`, every page path) are served by Caddy itself and never use an app connection | `Caddyfile` |
+| Caddy | slow or oversized requests: header 10 s, body 30 s, URL 4096 characters, headers 16 KB, body 64 KB; `/assets/*` and the top-level files (`favicon.svg`, `routes.json`) are served by Caddy itself and never use an app connection; page navigations (`/` and every other page path) do, and are limited per address by `RATE_LIMIT_PAGE_CONCURRENT` (16) | `Caddyfile` |
 | nftables (`limits.sh`) | per client: open connections and new connections per second on TCP 80/443, for every path including the web interface, `/assets`, `/docs`, `/health` | the kernel, before Caddy |
 | uvicorn ceiling | safety net for callers that bypass Caddy | `UVICORN_LIMIT_CONCURRENCY` |
 
-**Concurrency: no cap in Caddy, the web interface never reaches the app.** Each request in
+**Concurrency: no cap in Caddy; the web interface assets never reach the app (the pages do, since the site 404 release).** Each request in
 flight is one connection from Caddy to the app. A cap on those connections
 (`max_conns_per_host`) was tried and removed: a stand test (2026-11-26, Caddy 2.10 with this
 Caddyfile and a stub upstream) showed (while HTTP/2 was still on) that ONE HTTP/2 connection with 200 streams, a receive
@@ -679,12 +779,21 @@ timeout (2 minutes), and every other visitor timed out for those 2 minutes. With
 same client occupied 200 of the 384 uvicorn slots and two such connections reached the ceiling
 (everybody gets 503, but only until they let go: nothing is queued). The cause is a path with no
 per-client limit: the application limits requests per IP and in flight only on its API prefixes,
-and the web interface (pages, `/assets/*`) had none. So the interface is no longer served by the
+and the web interface (pages, `/assets/*`) had none. So the assets are no longer served by the
 app: Caddy serves those files itself ("Update and rollback", the `@static` block of the
 Caddyfile), where a slow reader costs a socket and a buffer in Caddy, not an app slot. The same
 attack on the 1 MB model-viewer bundle (200 streams, window 0, 15 s) left the app untouched
 (`in_flight` 0 in the stub's counter) and `/api/small`, `/` and an asset answered in about
 35 ms during it.
+
+Since the site 404 release the pages (`index.html`, a few KB; `/` and every other page path) come
+from the app again, because only the app knows the route list and can answer a real 404. They
+take an app connection like any other non-API path, with these limits: `RATE_LIMIT_PAGE_CONCURRENT`
+(16 per address, the same as `/docs`), `keepalive off` to the app, the nftables connection limits,
+and the uvicorn ceiling (384). A page is small and gzip-compressed by the app, so it fits into the
+socket buffers and finishes at once even for a client that never reads; the attacks above used
+answers of 100 KB to 1 MB (assets, now Caddy's). Not measured with the real application: repeat the
+"slow reader" stand against `/` after the release if the numbers matter.
 
 **Keep-alive to the app is off** (`keepalive off` in the `reverse_proxy` transport). A second
 stand test (2026-11-27: 3 connections x 200 streams, window 0, 195 KB answers on a non-API
@@ -707,9 +816,9 @@ protects against a pointless "unhealthy" if the ceiling is ever reached by a loc
 `host-check.sh` and the external monitor still see the 503 and alert. Change it with
 `UVICORN_LIMIT_CONCURRENCY=<n>` in `.env`, `docker compose up -d app`.
 
-**What is closed, what remains.** Closed: the web interface files are served by Caddy and never
-reach the app; every other non-API path (`/docs`, `/redoc`, `/openapi.json`, `/developers`,
-`/llms.txt`, `/health*`, unknown paths) is limited by the application to
+**What is closed, what remains.** Closed: the web interface assets and top-level files are served by
+Caddy and never reach the app; every other non-API path (the pages `/` and unknown paths,
+`/docs`, `/redoc`, `/openapi.json`, `/developers`, `/llms.txt`, `/health*`) is limited by the application to
 `RATE_LIMIT_PAGE_CONCURRENT` (default 16) concurrent requests per address (IPv6 sites get the
 usual factor). That limit holds a slot while a response is still being written: the application
 sends large bodies in pieces of 64 KB, so a client that does not read stalls the writer through
@@ -905,8 +1014,9 @@ anything on this server; the decision is the owner's. Options and what changes:
 
 Set in the `Caddyfile` (block `solindex.net, api.solindex.net`), by kind of response; the
 application sets none. The `header` rules are site-wide, so they apply equally to the web
-interface files that Caddy serves itself (`index.html`, assets, `favicon.svg`; checked on the
-stand: an asset and a page both carry the enforced `frame-ancestors` and the Report-Only
+interface files that Caddy serves itself (assets, `favicon.svg`) and to the pages that come from the
+app (`index.html`, `200` and `404` alike; checked on the stand of the site 404 release: an asset, a
+200 page and a 404 page all carry HSTS, `nosniff`, the enforced `frame-ancestors` and the Report-Only
 policy):
 
 | Responses | Policy | Mode |
@@ -988,10 +1098,10 @@ docker image ls mars-rover-api                 # the images of the releases to p
    recreated with `UVICORN_LIMIT_CONCURRENCY=384`, Caddy recreated because `compose.yml` now
    mounts `./www` into it and its memory limit is 2g (a restart of a couple of seconds; certificates live in the
    `mars_caddy_data` volume), Caddyfile validated and reloaded). The update ends with
-   "Web interface: Caddy and the app serve the same index.html". Check: `docker compose ps`
+   "Web interface: pages, asset and (when routes.json exists) 404 checks are fine". Check: `docker compose ps`
    healthy, `docker compose exec app printenv UVICORN_LIMIT_CONCURRENCY` prints `384`,
    `readlink /srv/mars/www/current` is the new commit, `docker compose exec caddy ls /srv/www/current`
-   shows `index.html`, `assets`, `favicon.svg`. Then the rows "HTTP/1.1 only", "Client address and TLS state intact", "Web interface from Caddy",
+   shows `index.html`, `assets`, `favicon.svg`. Then the rows "HTTP/1.1 only", "Client address and TLS state intact", "Web interface: assets from Caddy, pages from the app",
    "Web interface: app routes untouched" and "Active release" of "Checks after a rollout", and
    open `https://solindex.net/` in a browser (a sol with photos, the 3D model, the route map)
    with the console open: no failed requests, no `[Report Only]` lines you did not expect.

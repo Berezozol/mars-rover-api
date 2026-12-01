@@ -3,7 +3,7 @@
 Usage:
     uv run python deploy/smoke.py https://mars-api.example.ts.net
 
-Needs only httpx and the standard library. Sends 22 requests (17 of them count against the
+Needs only httpx and the standard library. Sends 28 to 32 requests (17 of them count against the
 per-IP rate limit of 60/min; one more when /openapi.json redirects to the API host), never
 follows redirects (except the one hop of the /openapi.json check). With --with-mer-image it
 also fetches a full-size Opportunity image (a PDS download and conversion, one more request).
@@ -11,12 +11,24 @@ also fetches a full-size Opportunity image (a PDS download and conversion, one m
 Two checks depend on where the server runs: a public https address must answer 404 for the
 admin API (the proxy closes it); a local http address may also answer 401/403 when ADMIN_TOKEN
 is set there. Force the local rules for an https address with --local.
-Exit code 0 when every check passes, 1 otherwise.
+The site 404 check (unknown path -> real 404, a route -> 200) runs only when the build publishes
+/routes.json; a server whose frontend has no routes.json answers 200 for any path by design, so
+the check is skipped there (and counts as passed) unless --require-site-404 is given: then a
+missing routes.json fails it (use that once the frontend with routes.json is published, so a
+frontend that stops emitting it is caught). Exit code 0 when every check passes, 1
+otherwise.
+
+The path traversal check sends four deep `..` / `..%2f` probes raw (not normalised by the
+client). A body containing "root:" always fails it. The /assets/... probes must answer 404 in
+every state of the release (a missing asset is a 404 even on the old app); the probe outside
+/assets must answer 404 only when routes.json is published or --require-site-404 is given
+(before that the app answers 200 with index.html for any non-asset path, by design).
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
@@ -37,6 +49,15 @@ V2_MER_PHOTOS = "/api/v2/rovers/opportunity/photos?sol=1&per_page=1"
 ADMIN_PATH = "/api/v2/admin/sync/runs"
 # Words that must not appear anywhere in the public OpenAPI document (case-insensitive).
 OPENAPI_FORBIDDEN = ("admin", "x-admin-token")
+# Sent raw (see Smoke._raw_get): a server must answer 404, never a file outside the build. Eight
+# levels is deeper than any real directory layout (/srv/www/<tag>/assets), so a server that
+# walks the path would reach /etc/passwd; the last probe climbs one level inside the build.
+PATH_TRAVERSAL_PROBES = (
+    "/assets/" + "../" * 8 + "etc/passwd",
+    "/assets/" + "..%2f" * 8 + "etc%2fpasswd",
+    "/" + "..%2f" * 8 + "etc%2fpasswd",
+    "/assets/..%2findex.html",
+)
 EXPECTED_ROVERS = {"curiosity", "opportunity", "perseverance", "spirit"}
 # v2 also lists the Ingenuity helicopter (stage 12); v1 keeps the original four.
 EXPECTED_V2_ROVERS = EXPECTED_ROVERS | {"ingenuity"}
@@ -71,7 +92,9 @@ def _status(response: httpx.Response, *expected: int) -> None:
 
 
 class Smoke:
-    def __init__(self, base_url: str, timeout: float, local: bool = False) -> None:
+    def __init__(
+        self, base_url: str, timeout: float, local: bool = False, require_site_404: bool = False
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.https = urlsplit(self.base_url).scheme == "https"
         # Public mode: the admin API must be closed from outside (404 from the proxy).
@@ -82,6 +105,7 @@ class Smoke:
             follow_redirects=False,
             headers={"User-Agent": "mars-rover-api-smoke/1.0"},
         )
+        self.require_site_404 = require_site_404
         self.requests = 0
         self.failures = 0
         self.photo_id: int | None = None
@@ -126,6 +150,67 @@ class Smoke:
         cache = asset.headers.get("cache-control", "")
         _expect("immutable" in cache, f"{match.group(1)}: Cache-Control {cache!r}, no immutable")
         return f"{len(r.content)} bytes, asset {match.group(1)}"
+
+    def _routes_published(self) -> bool:
+        """True when the build publishes /routes.json (unknown paths then answer 404)."""
+        r = self.get("/routes.json")
+        table: Any = None
+        if r.status_code == 200:
+            try:
+                table = r.json()
+            except ValueError:
+                table = None  # a server without the file answers 200 with index.html
+        return isinstance(table, dict) and table.get("version") == 1 and bool(table.get("routes"))
+
+    def _raw_get(self, path: str) -> tuple[int, bytes]:
+        """GET with the path exactly as written (httpx would resolve `/assets/../..`)."""
+        self.requests += 1
+        parts = urlsplit(self.base_url)
+        cls = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
+        conn = cls(parts.hostname or "", parts.port, timeout=self.client.timeout.read)
+        try:
+            conn.putrequest("GET", path, skip_accept_encoding=True)
+            conn.putheader("User-Agent", "mars-rover-api-smoke/1.0")
+            conn.endheaders()
+            resp = conn.getresponse()
+            return resp.status, resp.read(65536)
+        finally:
+            conn.close()
+
+    def path_traversal(self) -> str:
+        # Never file content, whatever the state of the release. A 404 is required only when
+        # the build publishes routes.json (or with --require-site-404): before that the app
+        # answers 200 with index.html for any path outside /assets, by design.
+        strict = self.require_site_404 or self._routes_published()
+        seen = []
+        for path in PATH_TRAVERSAL_PROBES:
+            status, body = self._raw_get(path)
+            text = body.decode("utf-8", "replace")
+            _expect("root:" not in text, f"{path}: the body looks like /etc/passwd")
+            _expect(status < 500, f"{path}: HTTP {status}")
+            if strict or path.startswith("/assets/"):
+                _expect(status == 404, f"{path}: HTTP {status}, want 404")
+            seen.append(str(status))
+        return "/".join(seen) + (
+            "" if strict else " (404 required under /assets only: no routes.json)"
+        )
+
+    def site_404(self) -> str:
+        if not self._routes_published():
+            if self.require_site_404:
+                raise CheckFailed("no routes.json published (--require-site-404 was given)")
+            return "skipped: no routes.json published, unknown paths answer 200 by design"
+        unknown = self.get("/nope")
+        _status(unknown, 404)
+        _expect(
+            'id="app"' in unknown.text,
+            "/nope: the 404 body is not the web interface (no id=app)",
+        )
+        route = self.get("/rovers/curiosity/timeline")
+        _status(route, 200)
+        _expect('id="app"' in route.text, "/rovers/curiosity/timeline: body is not index.html")
+        _expect(unknown.text == route.text, "the 404 and the 200 page are different index.html")
+        return "/nope -> 404, /rovers/curiosity/timeline -> 200, same index.html"
 
     def developers_page(self) -> str:
         r = self.get("/developers")
@@ -318,18 +403,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="treat the target as a local server even over https (admin may answer 401/403)",
     )
+    parser.add_argument(
+        "--require-site-404",
+        action="store_true",
+        help="fail the site 404 check when /routes.json is not published (instead of skipping it)",
+    )
     parser.add_argument("--timeout", type=float, default=30.0, help="seconds per request")
     args = parser.parse_args(argv)
 
     if urlsplit(args.base_url).scheme not in ("http", "https"):
         parser.error("base_url must start with http:// or https://")
 
-    smoke = Smoke(args.base_url, args.timeout, local=args.local)
+    smoke = Smoke(
+        args.base_url, args.timeout, local=args.local, require_site_404=args.require_site_404
+    )
     print(f"Smoke test of {smoke.base_url}")
     redirect_name = "v1 trailing slash -> 307" + (" to https" if smoke.https else "")
     checks: list[tuple[str, Callable[[], str]]] = [
         ("GET /health -> 200", smoke.health),
         ("GET / -> 200 text/html", smoke.home_page),
+        ("unknown site path -> 404, route -> 200 (when routes.json exists)", smoke.site_404),
+        ("path traversal probes -> no file content, 404", smoke.path_traversal),
         ("GET /developers -> 200 text/html", smoke.developers_page),
         ("GET /llms.txt contains the base URL", smoke.llms_txt),
         ("GET /health/sync -> 200 or 503", smoke.health_sync),
