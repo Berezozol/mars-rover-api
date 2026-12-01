@@ -70,6 +70,19 @@ _CONTENT_TYPES = {
 _METHODS = frozenset({"GET", "HEAD"})
 _MAX_PARAM_LENGTH = 64
 
+# routes.json is a build artifact: a huge file must not eat memory or CPU at load time, so
+# anything over these limits counts as a broken file. The limits bound loading only, not regex
+# backtracking: "pattern" is a trusted artifact of our build (nested quantifiers are banned by
+# the frontend tests).
+ROUTES_MAX_BYTES = 64 * 1024
+ROUTES_MAX_COUNT = 256
+ROUTES_MAX_ROUTE_LENGTH = 256
+ROUTES_MAX_SEGMENTS = 16
+ROUTES_MAX_PARAMS = 64
+ROUTES_MAX_PATTERN_LENGTH = 256
+ROUTES_MAX_ENUM = 256
+ROUTES_MAX_INT = 2**63 - 1
+
 
 def is_reserved(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in RESERVED_PREFIXES)
@@ -208,11 +221,27 @@ def _parse_param(raw: object) -> _Param:
         values = raw["enum"]
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ValueError("enum must be a list of strings")
+        if len(values) > ROUTES_MAX_ENUM:
+            raise ValueError(f"enum has more than ROUTES_MAX_ENUM={ROUTES_MAX_ENUM} values")
+        if any(len(v) > _MAX_PARAM_LENGTH for v in values):
+            raise ValueError(f"enum value is longer than _MAX_PARAM_LENGTH={_MAX_PARAM_LENGTH}")
         return _Param(enum=frozenset(values))
     pattern, maximum = raw.get("pattern"), raw.get("max")
-    if not isinstance(pattern, str) or not (maximum is None or isinstance(maximum, int)):
+    if not isinstance(pattern, str):
         raise ValueError("param needs kind, enum or pattern")
+    if maximum is not None and not _is_plain_int(maximum):
+        raise ValueError("max must be an integer")
+    if len(pattern) > ROUTES_MAX_PATTERN_LENGTH:
+        raise ValueError(
+            f"pattern is longer than ROUTES_MAX_PATTERN_LENGTH={ROUTES_MAX_PATTERN_LENGTH}"
+        )
+    if maximum is not None and not 0 <= maximum <= ROUTES_MAX_INT:
+        raise ValueError(f"max is outside 0..ROUTES_MAX_INT={ROUTES_MAX_INT}")
     return _Param(pattern=re.compile(pattern, re.ASCII), maximum=maximum)
+
+
+def _is_plain_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 class RouteTable:
@@ -239,17 +268,30 @@ class RouteTable:
 
 
 def _parse_table(data: object) -> RouteTable:
-    if not isinstance(data, dict) or data.get("version") != 1:
+    version = data.get("version") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not _is_plain_int(version) or version != 1:
         raise ValueError("unsupported routes.json version")
     routes, raw_params = data.get("routes"), data.get("params", {})
     if not isinstance(routes, list) or not isinstance(raw_params, dict):
         raise ValueError("routes and params have the wrong shape")
-    params = {str(name): _parse_param(raw) for name, raw in raw_params.items()}
+    if len(routes) > ROUTES_MAX_COUNT:
+        raise ValueError(f"more than ROUTES_MAX_COUNT={ROUTES_MAX_COUNT} routes")
+    if len(raw_params) > ROUTES_MAX_PARAMS:
+        raise ValueError(f"more than ROUTES_MAX_PARAMS={ROUTES_MAX_PARAMS} params")
+    if any(len(name) > _MAX_PARAM_LENGTH for name in raw_params):
+        raise ValueError(f"param name is longer than _MAX_PARAM_LENGTH={_MAX_PARAM_LENGTH}")
+    params = {name: _parse_param(raw) for name, raw in raw_params.items()}
     templates: list[list[str]] = []
     for route in routes:
         if not isinstance(route, str) or not route.startswith("/"):
             raise ValueError("route must be a string starting with /")
+        if len(route) > ROUTES_MAX_ROUTE_LENGTH:
+            raise ValueError(
+                f"route is longer than ROUTES_MAX_ROUTE_LENGTH={ROUTES_MAX_ROUTE_LENGTH}"
+            )
         template = [p for p in route.split("/") if p]
+        if len(template) > ROUTES_MAX_SEGMENTS:
+            raise ValueError(f"route has more than ROUTES_MAX_SEGMENTS={ROUTES_MAX_SEGMENTS} parts")
         for part in template:
             if part.startswith("{") and (not part.endswith("}") or part[1:-1] not in params):
                 raise ValueError(f"unknown parameter in route {route}")
@@ -277,7 +319,11 @@ def load_route_table(dist_dir: Path) -> tuple[RouteTable | None, bool, Exception
     """
     cacheable = True
     try:
-        data = json.loads((dist_dir / ROUTES_NAME).read_text(encoding="utf-8"))
+        with open(dist_dir / ROUTES_NAME, "rb") as handle:
+            raw = handle.read(ROUTES_MAX_BYTES + 1)
+        if len(raw) > ROUTES_MAX_BYTES:
+            raise ValueError(f"routes.json is larger than ROUTES_MAX_BYTES={ROUTES_MAX_BYTES}")
+        data = json.loads(raw.decode("utf-8"))
         return _parse_table(data), True, None
     except FileNotFoundError as exc:
         error: Exception = exc
