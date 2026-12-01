@@ -129,41 +129,29 @@ describe("Curiosity thumbnails (AC-8)", () => {
     };
     const box = (img: HTMLElement) => img.parentElement as HTMLElement;
 
-    it("AC-8: an 80x112 portrait thumbnail is shown whole (thumb-whole)", () => {
-      render(<Thumb sources={[THUMB]} alt="portrait" width={null} height={null} />);
+    // owner-2-7 AC-1: every tile is the same 4:3 box; `thumb-whole` and the proportion switch are gone. The image of
+    // other proportions is letterboxed by CSS (`object-fit: contain`), the box itself never changes.
+    it("AC-8 / owner-2-7 AC-1: an 80x112 portrait thumbnail keeps the plain 4:3 box (no thumb-whole)", () => {
+      render(<Thumb sources={[THUMB]} alt="portrait" />);
       const img = screen.getByAltText("portrait");
       expect(box(img).classList.contains("thumb-whole")).toBe(false);
       loadWith(img, 80, 112);
-      expect(box(img).classList.contains("thumb-whole")).toBe(true);
+      expect(box(img).classList.contains("thumb-whole")).toBe(false);
+      expect(box(img).style.aspectRatio).toBe("");
     });
 
     it("AC-8: a 192x144 thumbnail keeps the plain 4:3 tile (no thumb-whole)", () => {
-      render(<Thumb sources={[THUMB]} alt="landscape" width={null} height={null} />);
+      render(<Thumb sources={[THUMB]} alt="landscape" />);
       const img = screen.getByAltText("landscape");
       loadWith(img, 192, 144);
       expect(box(img).classList.contains("thumb-whole")).toBe(false);
     });
 
-    it("AC-8: thumb-whole is reset when the source changes", () => {
-      const { rerender } = render(<Thumb sources={[THUMB]} alt="t" width={null} height={null} />);
+    it("AC-8 / owner-2-7 AC-1: the box stays plain when the source changes", () => {
+      const { rerender } = render(<Thumb sources={[THUMB]} alt="t" />);
       loadWith(screen.getByAltText("t"), 80, 112);
-      expect(box(screen.getByAltText("t")).classList.contains("thumb-whole")).toBe(true);
-      rerender(
-        <Thumb
-          sources={["https://img.example/c/2_thumb.jpg"]}
-          alt="t"
-          width={null}
-          height={null}
-        />,
-      );
+      rerender(<Thumb sources={["https://img.example/c/2_thumb.jpg"]} alt="t" />);
       expect(box(screen.getByAltText("t")).classList.contains("thumb-whole")).toBe(false);
-    });
-
-    it("AC-8: a known frame size never gets thumb-whole", () => {
-      render(<Thumb sources={[THUMB]} alt="known" width={1648} height={1200} />);
-      const img = screen.getByAltText("known");
-      loadWith(img, 80, 112);
-      expect(box(img).classList.contains("thumb-whole")).toBe(false);
     });
   });
 });

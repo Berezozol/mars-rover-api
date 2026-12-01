@@ -443,14 +443,13 @@ input[aria-invalid="true"] {
   font-size: var(--fs-xs);
 }
 .smp-card {
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--map-sample);
+  border: 1px solid var(--map-sample);
   border-radius: var(--radius-sm);
   padding: var(--s3);
   margin-top: var(--s2);
 }
 .smp-card-apx {
-  border-left-style: dashed;
+  border-style: dashed;
 }
 .smp-card h3 {
   margin: 0 0 var(--s1);

@@ -286,7 +286,8 @@ describe("Route map page", () => {
     ).toBeTruthy();
     expect(screen.queryByText(/published for Curiosity and Perseverance only/)).toBeNull();
     expect(screen.getByRole("link", { name: "Browse Perseverance photos" })).toBeTruthy();
-    expect(screen.getByText(/available: true, items: 0/)).toBeTruthy();
+    // owner-2-7 AC-3: the raw "available: true, items: 0" debug line is gone (the address lives in the API hint)
+    expect(screen.queryByText(/available: true, items: 0/)).toBeNull();
   });
 
   it("shows the 503 state with a retry", async () => {

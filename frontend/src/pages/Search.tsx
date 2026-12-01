@@ -39,6 +39,7 @@ import {
   type TimeMode,
 } from "../lib/search";
 import { navigate, useLocation, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 export function Search() {
   const [rovers, reload] = useRovers();
@@ -502,9 +503,7 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
           />
         )}
       </section>
-      <p class="api-line">
-        API: <code>{requestLine("/photos", query as Record<string, string | number>)}</code>
-      </p>
+      <ApiHint lines={[requestLine("/photos", query as Record<string, string | number>)]} />
     </>
   );
 }

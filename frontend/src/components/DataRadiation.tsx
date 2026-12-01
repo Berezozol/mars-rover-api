@@ -83,7 +83,7 @@ function RadiationView({
   useRestoreScroll(true);
   const [sol, setSol] = useState(v.last);
   const [jump, setJump] = useState<{ sol: number; n: number } | null>(null);
-  const [mode, setMode] = useState<ScaleMode>("auto");
+  const [mode, setMode] = useState<ScaleMode>("fit");
   const source = data.source_max_sol ?? v.last;
   const now = Math.max(maxSol ?? 0, source, v.last);
   const bounds = { first: v.first, max: now };

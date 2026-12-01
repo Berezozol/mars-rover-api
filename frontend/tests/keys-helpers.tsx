@@ -1,6 +1,7 @@
 // Stage 20B helpers: a method-aware fetch mock for the key screens. Written against docs/API.md
 // ("Ключи API (этап 20B)"), not against the implementation.
-import { vi } from "vitest";
+import { screen, waitFor } from "@testing-library/preact";
+import { expect, vi } from "vitest";
 import { apiError, json, perseverance, curiosity, spirit, ingenuity, unmatched } from "./helpers";
 
 export const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCde"; // 43 base64url characters
@@ -121,3 +122,15 @@ export function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+
+/** owner-2-7 AC-7: `/keys/delete#token` first asks `deletion-preview`; this is its successful answer. */
+export const PREVIEW_ROUTE = "POST /api/v2/account/deletion-preview";
+export const previewOk = () => json({ email_masked: "u***@example.org" });
+
+/** The "Yes, delete my data" button once the link check is over (while it runs the button is disabled). */
+export const enabledDeleteButton = () =>
+  waitFor(() => {
+    const b = screen.getByRole("button", { name: /yes, delete my data/i }) as HTMLButtonElement;
+    expect(b.disabled).toBe(false);
+    return b;
+  });

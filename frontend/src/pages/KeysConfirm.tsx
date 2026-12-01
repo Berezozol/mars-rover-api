@@ -234,11 +234,6 @@ export function KeysConfirm() {
           </div>
         </section>
       )}
-
-      <p class="xsmall mono muted api-line">
-        API: POST /api/v2/keys/confirm {`{"token": "…", "revoke_existing": false}`} → 201{" "}
-        {`{"key", "key_info", "account"}`}
-      </p>
     </div>
   );
 }

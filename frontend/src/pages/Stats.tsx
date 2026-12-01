@@ -31,6 +31,7 @@ import {
   type StatsTab,
 } from "../lib/stats";
 import { Link, navigate, useLocation } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 export function Stats() {
   const [rovers, reload] = useRovers();
@@ -327,11 +328,9 @@ function StatsPage({ rovers }: { rovers: Rover[] }) {
           </>
         )}
       </section>
-      <p class="api-line">
-        API: <code>{requestLine("/photos/stats", topQuery)}</code>
-        {" · "}
-        <code>{requestLine("/photos/stats", tabQuery)}</code>
-      </p>
+      <ApiHint
+        lines={[requestLine("/photos/stats", topQuery), requestLine("/photos/stats", tabQuery)]}
+      />
     </>
   );
 }

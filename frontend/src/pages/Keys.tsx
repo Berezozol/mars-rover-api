@@ -188,11 +188,6 @@ export function Keys() {
       <div style={{ marginTop: "var(--s5)" }}>
         <DataNote />
       </div>
-
-      <p class="xsmall mono muted api-line">
-        API: POST /api/v2/keys/requests {`{"email": "user@example.org"}`} → 202{" "}
-        {`{"status": "accepted", "mail_delayed": false}`}
-      </p>
     </div>
   );
 }

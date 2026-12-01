@@ -48,6 +48,7 @@ import {
 } from "../lib/samples";
 import { nearHref, parseNearState, supportsNear, type NearState } from "../lib/near";
 import { Link, navigate, qs, useLocation, useQuery, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 const LIST_PAGE = 8;
 
@@ -186,7 +187,6 @@ function LatestPosition({
       <Link class="btn btn-sm" href={`/rovers/${rover.id}${qs({ sol: w.sol })}`}>
         Photos of sol {w.sol}
       </Link>
-      <span class="api">GET /api/v2/rovers/{rover.id}/location?latest=true</span>
     </section>
   );
 }
@@ -313,10 +313,6 @@ function MapData({
             </div>
           </div>
         </div>
-        <p class="api-line" style={{ margin: 0, padding: "var(--s2) var(--s3)" }}>
-          GET /api/v2/rovers/{rover.id}/location → available: {String(location.available)}, items:{" "}
-          {location.items.length}; /traverse → features: {traverse.features.length}
-        </p>
       </section>
     );
   }
@@ -1286,16 +1282,14 @@ function RouteMapView({
         </aside>
       </div>
 
-      <p class="api-line">
-        API: <code>GET /api/v2/rovers/{rover.id}/traverse</code> +{" "}
-        <code>GET /api/v2/rovers/{rover.id}/location</code>
-        {hasSamples && (
-          <>
-            {" "}
-            + <code>GET /api/v2/rovers/{rover.id}/samples</code>
-          </>
-        )}
-      </p>
+      <ApiHint
+        lines={[
+          `GET /api/v2/rovers/${rover.id}/traverse`,
+          `GET /api/v2/rovers/${rover.id}/location`,
+          `GET /api/v2/rovers/${rover.id}/location?latest=true`,
+          ...(hasSamples ? [`GET /api/v2/rovers/${rover.id}/samples`] : []),
+        ]}
+      />
     </>
   );
 }

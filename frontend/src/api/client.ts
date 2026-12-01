@@ -325,6 +325,9 @@ export const keysApi = {
     send<MailAccepted>("POST", "/account/deletion-requests", {
       body: website ? { email, website } : { email },
     }),
+  /** Whose data the link would delete (masked address); the token is not spent. */
+  previewDeletion: (token: string) =>
+    send<{ email_masked: string }>("POST", "/account/deletion-preview", { body: { token } }),
   confirmDeletion: (token: string) =>
     send<void>("POST", "/account/deletion-confirm", { body: { token } }),
 };

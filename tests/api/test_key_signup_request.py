@@ -812,7 +812,8 @@ async def test_ac12_the_flag_goes_off_after_the_degraded_window_without_a_succes
     """
     se = await make_signup_app(make_keys_app, key_mail_degraded_minutes=15)
     await se.request_key(E)
-    start = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    # The queued row is due at the real time of the request; start the frozen clock after it.
+    start = datetime.now(UTC)
     se.freeze_outbox_clock(start)
     se.mailer.fail_next = 1
     await se.run()

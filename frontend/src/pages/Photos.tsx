@@ -14,6 +14,7 @@ import { fmt, short, statusLabel } from "../lib/format";
 import { stopLabel, type StopFilter } from "../lib/maplinks";
 import { roverTitle, useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 const PER_PAGE_CHOICES = [24, 48, 96];
 
@@ -354,9 +355,7 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
             }
           />
         )}
-        <p class="api-line">
-          API: <code>{photosRequestLine(rover.id, query)}</code>
-        </p>
+        <ApiHint lines={[photosRequestLine(rover.id, query)]} />
       </section>
     </>
   );

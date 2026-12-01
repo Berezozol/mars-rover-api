@@ -563,7 +563,13 @@ select:disabled {
   color: var(--text);
 }
 .chip.dim {
-  opacity: 0.55;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px dashed var(--border);
+  font-weight: 400;
+}
+.chip.dim .count {
+  color: var(--text-muted);
 }
 
 /* alerts */

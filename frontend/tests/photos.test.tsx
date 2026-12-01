@@ -48,7 +48,7 @@ describe("Photos browser", () => {
     expect(screen.getByText(/GET \/api\/v2\/rovers\/perseverance\/photos\?sol=2031/)).toBeTruthy();
   });
 
-  it("reserves each tile's proportions from width/height (4:3 when unknown)", async () => {
+  it("reserves one 4:3 box for every tile whatever the frame size (owner-2-7 AC-1)", async () => {
     routes(
       page([photo(10, { width: 2000, height: 1000 }), photo(9, { width: null, height: null })], 2),
     );
@@ -56,9 +56,10 @@ describe("Photos browser", () => {
     render(<App />);
     await screen.findAllByRole("img");
     const boxes = Array.from(document.querySelectorAll<HTMLElement>(".thumb"));
-    expect(boxes[0]?.style.aspectRatio).toBe("2 / 1");
-    expect(boxes[1]?.style.aspectRatio).toBe(""); // CSS default 4 / 3
-    expect(boxes[0]?.querySelector("img")?.getAttribute("height")).toBe("160");
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]?.style.aspectRatio).toBe(""); // no per-frame ratio: the CSS box is 4 / 3 for all
+    expect(boxes[1]?.style.aspectRatio).toBe("");
+    for (const b of boxes) expect(b.querySelector("img")?.getAttribute("height")).toBe("240");
   });
 
   it("falls back from small to medium to full when an image fails", async () => {

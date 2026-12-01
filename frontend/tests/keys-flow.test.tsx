@@ -7,6 +7,9 @@ import { apiError, json } from "./helpers";
 import {
   accountBody,
   confirmBody,
+  enabledDeleteButton,
+  PREVIEW_ROUTE,
+  previewOk,
   key41,
   key44,
   mockKeysApi,
@@ -107,8 +110,11 @@ describe("keys-flow AC-3 404 while the key endpoints are switched off", () => {
   });
 
   it("keys-flow AC-3 POST /account/deletion-confirm adds the by-hand path", async () => {
-    open(`/keys/delete#token=${TOKEN}`, { [`POST ${DELETE_CONFIRM}`]: notFound() });
-    fireEvent.click(await screen.findByRole("button", { name: /yes, delete my data/i }));
+    open(`/keys/delete#token=${TOKEN}`, {
+      [PREVIEW_ROUTE]: previewOk,
+      [`POST ${DELETE_CONFIRM}`]: notFound(),
+    });
+    fireEvent.click(await enabledDeleteButton());
     await screen.findByText("Not available right now");
     expectNotAvailable(true);
   });
@@ -164,7 +170,7 @@ describe("keys-flow AC-5 deletion texts", () => {
   });
 
   it("keys-flow AC-5 the opened link says the deletion cannot be undone", async () => {
-    open(`/keys/delete#token=${TOKEN}`, {});
+    open(`/keys/delete#token=${TOKEN}`, { [PREVIEW_ROUTE]: previewOk });
     const heading = await screen.findByRole("heading", { name: /delete your data\?/i });
     expect(heading.closest("section")!.textContent).toContain("This cannot be undone.");
   });
@@ -237,8 +243,11 @@ describe("keys-flow AC-8 focus after a server error", () => {
     });
 
     it(`keys-flow AC-8 /keys/delete confirmation after ${label}`, async () => {
-      open(`/keys/delete#token=${TOKEN}`, { [`POST ${DELETE_CONFIRM}`]: failure });
-      fireEvent.click(await screen.findByRole("button", { name: /yes, delete my data/i }));
+      open(`/keys/delete#token=${TOKEN}`, {
+        [PREVIEW_ROUTE]: previewOk,
+        [`POST ${DELETE_CONFIRM}`]: failure,
+      });
+      fireEvent.click(await enabledDeleteButton());
       await settled();
     });
 
@@ -364,7 +373,7 @@ describe("keys-flow AC-10 links and reload hints", () => {
     const flag = `sol-index-link:${path}`;
 
     it(`keys-flow AC-10 ${path}: reload without the hash says the link is still valid`, async () => {
-      open(`${path}#token=${TOKEN}`, {});
+      open(`${path}#token=${TOKEN}`, { [PREVIEW_ROUTE]: previewOk });
       await screen.findByRole("heading", { level: 1 });
       expect(sessionStorage.getItem(flag)).toBe("1");
       // No token anywhere in the web storage: only the flag.

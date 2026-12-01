@@ -13,6 +13,7 @@ type Phase =
   | { name: "form"; error?: unknown; fieldError?: string }
   | { name: "sending" }
   | { name: "sent"; delayed: boolean; to: string }
+  | { name: "checking" }
   | { name: "confirm"; error?: unknown }
   | { name: "deleting" }
   | { name: "done" }
@@ -36,7 +37,7 @@ export function KeysDelete() {
   const [email, setEmail] = useState("");
   const [trap, setTrap] = useState("");
   const [phase, setPhase] = useState<Phase>(() =>
-    token === null ? { name: "form" } : token ? { name: "confirm" } : { name: "invalid" },
+    token === null ? { name: "form" } : token ? { name: "checking" } : { name: "invalid" },
   );
   const headRef = useRef<HTMLHeadingElement & HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -45,6 +46,35 @@ export function KeysDelete() {
   const formError = phase.name === "form" ? phase.error : undefined;
   const confirmError = phase.name === "confirm" ? phase.error : undefined;
   const errRef = useRef<HTMLDivElement>(null);
+  // The masked address of the account the link deletes (from `deletion-preview`), if it was got.
+  const [masked, setMasked] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  // Before the button: ask whose data the link deletes (the token goes in the body, never the address).
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    keysApi
+      .previewDeletion(token)
+      .then((res) => {
+        if (!live) return;
+        setMasked(typeof res.email_masked === "string" ? res.email_masked : null);
+        setPhase({ name: "confirm" });
+      })
+      .catch((err) => {
+        if (!live) return;
+        if (err instanceof ApiError && (err.status === 400 || err.status === 422)) {
+          clearLinkFlag();
+          setPhase({ name: "invalid" });
+        } else {
+          setPreviewFailed(true);
+          setPhase({ name: "confirm" });
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [token]);
 
   const first = useRef(true);
   useEffect(() => {
@@ -193,11 +223,30 @@ export function KeysDelete() {
         </section>
       )}
 
+      {phase.name === "checking" && (
+        <section class="card panel stack" aria-busy="true" aria-labelledby="chk-title">
+          <h2 id="chk-title">Delete my data</h2>
+          <p class="small muted" role="status">
+            Checking the link…
+          </p>
+          <button class="btn btn-danger btn-lg" type="button" disabled>
+            Yes, delete my data
+          </button>
+        </section>
+      )}
+
       {(phase.name === "confirm" || deleting) && (
         <section class="card panel stack" aria-labelledby="c-title">
           <h2 id="c-title" tabIndex={-1} ref={headRef}>
             Delete your data?
           </h2>
+          {masked && (
+            <p data-testid="deletion-mask">
+              This link will delete the account <strong>{masked}</strong>: its email, keys and usage
+              counters.
+            </p>
+          )}
+          {previewFailed && <p class="small muted">Couldn't check the address for this link.</p>}
           <p>
             This removes your email address, all your API keys and your usage counters for good.
             Scripts that use your keys will start getting <code>401 invalid_api_key</code>. The API
@@ -277,10 +326,6 @@ export function KeysDelete() {
 
       <p class="small muted" style={{ marginTop: "var(--s5)" }}>
         Prefer email? Reply to any message we sent you and we will delete your data by hand.
-      </p>
-
-      <p class="xsmall mono muted api-line">
-        API: POST /api/v2/account/deletion-requests · POST /api/v2/account/deletion-confirm
       </p>
     </div>
   );
