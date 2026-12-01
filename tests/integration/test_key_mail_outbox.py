@@ -88,7 +88,9 @@ async def test_ac11_the_pause_after_each_failure_is_exactly_the_schedule(
     se = await make_signup_app(make_keys_app, key_mail_retry_minutes="1,5,15")
     await se.request_key(E)
     se.mailer.fail_next = 3
-    at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    # The row's `next_attempt_at` is set by the DB at the real time of the request, so the
+    # frozen clock starts at the real "now" taken after it (never before the row is due).
+    at = datetime.now(UTC)
     pauses = []
     for _ in range(3):
         se.freeze_outbox_clock(at)
