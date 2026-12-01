@@ -54,6 +54,7 @@ import { BusyAlert } from "./Busy";
 import { Pager } from "./Pager";
 import { PhotoTile } from "./PhotoTile";
 import { ErrorAlert, GridSkeleton } from "./States";
+import { ApiHint } from "./ApiHint";
 
 interface Props {
   rover: Rover;
@@ -1158,11 +1159,7 @@ function Results({ rover, near, inside, hrefWith, go, onWiden }: ResultsProps) {
           </>
         )}
       </section>
-      {apiQuery && (
-        <p class="api-line">
-          API: <code>{requestLine("/photos", apiQuery)}</code>
-        </p>
-      )}
+      {apiQuery && <ApiHint lines={[requestLine("/photos", apiQuery)]} />}
     </>
   );
 }

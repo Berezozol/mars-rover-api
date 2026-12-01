@@ -16,6 +16,7 @@ import {
 } from "../lib/flights";
 import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import { Link, useQueryParam, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 interface Column {
   key: SortKey | "route";
@@ -227,9 +228,7 @@ function FlightsView({ rover }: { rover: Rover }) {
             </p>
           </>
         )}
-        <p class="api-line">
-          API: <code>GET /api/v2/rovers/{rover.id}/flights</code>
-        </p>
+        <ApiHint lines={[`GET /api/v2/rovers/${rover.id}/flights`]} />
       </section>
     </>
   );

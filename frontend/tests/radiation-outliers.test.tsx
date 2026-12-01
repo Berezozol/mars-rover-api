@@ -85,10 +85,21 @@ describe("AC-4 a spike in the fitted scale is shown at the top and named", () =>
     expect(rateChart().getAttribute("aria-label") ?? "").not.toMatch(/off scale/i);
   });
 
-  it("AC-4 the default view (669 sols, Auto starts from zero) clips the spike and shows the note", async () => {
+  it("AC-4 the default view (669 sols, fitted by default since owner-2-7 AC-2) clips the spike and shows the note", async () => {
     await open(radSpiked, "/data/radiation");
     expect(highest(dose())).toBeLessThan(1000);
-    expect(Math.min(...yAxisNumbers(dose()))).toBe(0);
+    expect(Math.min(...yAxisNumbers(dose()))).toBeGreaterThan(0);
+    expect(dose().getAttribute("aria-label")).toMatch(
+      /Sol 4190: 2,?342(\.\d)? µGy\/day, off scale/,
+    );
+    expect(screen.getAllByTestId("off-scale-note")).toHaveLength(1);
+  });
+
+  it("AC-4 'Auto' on the default long range starts from zero, clips the spike and shows the note", async () => {
+    await open(radSpiked, "/data/radiation");
+    chooseScale(/^auto/i);
+    await waitFor(() => expect(Math.min(...yAxisNumbers(dose()))).toBe(0));
+    expect(highest(dose())).toBeLessThan(1000);
     expect(dose().getAttribute("aria-label")).toMatch(
       /Sol 4190: 2,?342(\.\d)? µGy\/day, off scale/,
     );

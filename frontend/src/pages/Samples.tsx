@@ -21,6 +21,7 @@ import {
   type TypeFilter,
 } from "../lib/samples";
 import { Link, useHash, useQueryParam, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 export function Samples({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
@@ -172,9 +173,7 @@ function SamplesView({ rover }: { rover: Rover }) {
             roverId={rover.id}
           />
         )}
-        <p class="api-line">
-          API: <code>GET /api/v2/rovers/{rover.id}/samples</code>
-        </p>
+        <ApiHint lines={[`GET /api/v2/rovers/${rover.id}/samples`]} />
       </section>
     </>
   );

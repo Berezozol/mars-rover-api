@@ -69,18 +69,15 @@ pre.raw {
   aspect-ratio: 4 / 3;
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--skeleton);
+  background: var(--surface-2);
 }
 .thumb img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.thumb.thumb-whole img {
   object-fit: contain;
+  display: block;
 }
 .thumb .thumb-fail {
   position: absolute;
@@ -528,12 +525,6 @@ details.more .chips {
 .empty .row {
   justify-content: center;
   margin-top: var(--s4);
-}
-.api-line {
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-  margin-top: var(--s4);
-  word-break: break-all;
 }
 .alert svg {
   flex: none;
@@ -1167,7 +1158,8 @@ table.flights {
   align-items: center;
   padding: var(--s3) var(--s4);
   margin: var(--s3) 0;
-  border-left: 4px solid var(--map-latest);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
 }
 .latest-pos .k {
   font-size: var(--fs-xs);
@@ -1186,11 +1178,6 @@ table.flights {
 .latest-pos .v {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-.latest-pos .api {
-  flex-basis: 100%;
-  font: var(--fs-xs) var(--mono);
-  color: var(--text-faint);
 }
 .badge-link {
   background: var(--accent-soft);
@@ -1236,7 +1223,9 @@ table.flights {
   align-items: center;
   padding: var(--s3) var(--s4);
   margin: var(--s3) 0;
-  border-left: 4px solid var(--border-strong);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   font-size: var(--fs-sm);
 }
 .source .spacer {
@@ -1517,4 +1506,17 @@ table.samples {
   .filters:not(.filters-folded) .when {
     row-gap: var(--s2);
   }
+}
+.api-hint {
+  margin-top: var(--s4);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.api-hint summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.api-hint p {
+  margin: var(--s1) 0 0;
+  word-break: break-all;
 }

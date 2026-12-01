@@ -1,6 +1,7 @@
 // A tiny History API router: location state, navigate(), <Link> and route matching.
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { DATA_SETS, matchParts, type DataSet } from "./routeTable";
 
 export interface Loc {
   pathname: string;
@@ -276,8 +277,8 @@ export function Link({ href, onClick, ...rest }: LinkProps) {
   return <a {...rest} href={href} onClick={handle} />;
 }
 
-export type DataSet = "samples" | "radiation" | "weather";
-export const DATA_SETS: DataSet[] = ["samples", "radiation", "weather"];
+export { DATA_SETS };
+export type { DataSet };
 
 export type RouteMatch =
   | { name: "home" }
@@ -301,45 +302,7 @@ export type RouteMatch =
 
 export function matchRoute(pathname: string): RouteMatch {
   const parts = pathname.split("/").filter(Boolean).map(safeDecode);
-  if (parts.length === 0) return { name: "home" };
-  const [a, b, c] = parts;
-  if (a === "rovers" && b && parts.length === 2) return { name: "photos", rover: b.toLowerCase() };
-  if (a === "rovers" && b && c === "timeline" && parts.length === 3) {
-    return { name: "timeline", rover: b.toLowerCase() };
-  }
-  if (a === "rovers" && b && c === "map" && parts.length === 3) {
-    return { name: "map", rover: b.toLowerCase() };
-  }
-  if (a === "rovers" && b && c === "flights" && parts.length === 3) {
-    return { name: "flights", rover: b.toLowerCase() };
-  }
-  if (a === "rovers" && b && c === "samples" && parts.length === 3) {
-    return { name: "samples", rover: b.toLowerCase() };
-  }
-  if (a === "rovers" && b && c === "sols" && parts.length === 5 && parts[4] === "conditions") {
-    const sol = parts[3]!;
-    // A sol is a whole number the API accepts (0 .. 2^31-1); anything else is not a page.
-    if (/^(0|[1-9]\d{0,9})$/.test(sol) && Number(sol) <= 2147483647) {
-      return { name: "solReport", rover: b.toLowerCase(), sol: Number(sol) };
-    }
-    return { name: "notfound" };
-  }
-  if (a === "photos" && b && parts.length === 2) {
-    // A photo id is a positive whole number; anything else is not a page (the API would answer 422).
-    return /^[1-9]\d{0,9}$/.test(b) ? { name: "photo", id: b } : { name: "notfound" };
-  }
-  if (a === "data" && parts.length === 1) return { name: "data" };
-  if (a === "data" && parts.length === 2 && (DATA_SETS as string[]).includes(b!)) {
-    return { name: "dataSet", set: b as DataSet };
-  }
-  if (a === "search" && parts.length === 1) return { name: "search" };
-  if (a === "stats" && parts.length === 1) return { name: "stats" };
-  if (a === "status" && parts.length === 1) return { name: "status" };
-  if (a === "keys" && parts.length === 1) return { name: "keys" };
-  if (a === "keys" && b === "confirm" && parts.length === 2) return { name: "keysConfirm" };
-  if (a === "keys" && b === "manage" && parts.length === 2) return { name: "keysManage" };
-  if (a === "keys" && b === "delete" && parts.length === 2) return { name: "keysDelete" };
-  return { name: "notfound" };
+  return matchParts(parts) ?? { name: "notfound" };
 }
 
 export function safeDecode(s: string): string {

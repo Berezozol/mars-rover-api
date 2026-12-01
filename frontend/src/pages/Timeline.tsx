@@ -7,6 +7,7 @@ import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
 import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 const MAX_CHART_SOLS = 1000;
 const TABLE_ROWS = 20;
@@ -613,9 +614,7 @@ function Detail(props: {
           )}
         </>
       )}
-      <p class="xsmall muted" style={{ margin: "var(--s3) 0 0" }}>
-        API: <code>GET /api/v2/rovers/{rover.id}/manifest</code>
-      </p>
+      <ApiHint lines={[`GET /api/v2/rovers/${rover.id}/manifest`]} />
     </section>
   );
 }

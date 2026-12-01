@@ -179,13 +179,17 @@ describe("AC-11 radiation: the same range slider and the same table", () => {
 });
 
 describe("AC-11 the vertical scale: Auto, From zero, Fit to the range", () => {
-  it("AC-11 'Auto' is the default", async () => {
+  it("AC-11 'Fit to the range' is the default (owner-2-7 AC-2), 'Auto' stays selectable", async () => {
     await openRad();
+    expect(scaleControl().current()).toMatch(/fit/i);
+    scaleControl().choose(/^auto/i);
     expect(scaleControl().current()).toMatch(/auto/i);
   });
 
   it("AC-11 Auto, a range of 400 sols or more -> the scale starts from zero", async () => {
     await openRad(); // the default range is 669 sols
+    scaleControl().choose(/^auto/i); // the default is "Fit to the range" since owner-2-7 AC-2
+    await waitFor(() => expect(lowestTick(dose())).toBe(0));
     expect(lowestTick(dose())).toBe(0);
     await expectRange(RAD_SOURCE_MAX - 668, RAD_SOURCE_MAX);
     typeInto(fromInput(), String(RAD_SOURCE_MAX - 399)); // exactly 400 sols
@@ -196,6 +200,7 @@ describe("AC-11 the vertical scale: Auto, From zero, Fit to the range", () => {
 
   it("AC-11 Auto, a range under 400 sols -> the scale is fitted to the data", async () => {
     await openRad();
+    scaleControl().choose(/^auto/i); // explicit Auto: the default is "Fit to the range" since owner-2-7 AC-2
     typeInto(fromInput(), String(RAD_SOURCE_MAX - 398)); // 399 sols
     pressEnter(fromInput());
     await expectRange(RAD_SOURCE_MAX - 398, RAD_SOURCE_MAX);
@@ -207,13 +212,14 @@ describe("AC-11 the vertical scale: Auto, From zero, Fit to the range", () => {
 
   it("AC-11 'Fit to the range' on a long range lifts the scale off zero; 'From zero' puts it back", async () => {
     await openRad();
-    expect(lowestTick(dose())).toBe(0);
-    scaleControl().choose(/fit to the range/i);
-    await waitFor(() => expect(lowestTick(dose())).toBeGreaterThan(0));
+    expect(lowestTick(dose())).toBeGreaterThan(0); // "Fit to the range" is the default (owner-2-7 AC-2)
     expect(scaleControl().current()).toMatch(/fit/i);
     scaleControl().choose(/from zero/i);
     await waitFor(() => expect(lowestTick(dose())).toBe(0));
     expect(scaleControl().current()).toMatch(/zero/i);
+    scaleControl().choose(/fit to the range/i);
+    await waitFor(() => expect(lowestTick(dose())).toBeGreaterThan(0));
+    expect(scaleControl().current()).toMatch(/fit/i);
   });
 
   it("AC-11 'From zero' on a short range starts at zero", async () => {
@@ -227,11 +233,14 @@ describe("AC-11 the vertical scale: Auto, From zero, Fit to the range", () => {
 
   it("AC-11 a manual choice stays when the range changes", async () => {
     await openRad();
-    scaleControl().choose(/fit to the range/i);
-    await waitFor(() => expect(lowestTick(dose())).toBeGreaterThan(0));
-    fireEvent.click(preset(/Whole published data/)); // 4829 sols: Auto would be from zero
+    scaleControl().choose(/from zero/i);
+    await waitFor(() => expect(lowestTick(dose())).toBe(0));
+    fireEvent.click(preset(/Last 120 sols/)); // 120 sols: Auto and Fit would lift the scale off zero
+    await expectRange(RAD_SOURCE_MAX - 119, RAD_SOURCE_MAX);
+    expect(lowestTick(dose())).toBe(0);
+    fireEvent.click(preset(/Whole published data/));
     await expectRange(RAD_FIRST, RAD_SOURCE_MAX);
-    expect(lowestTick(dose())).toBeGreaterThan(0);
+    expect(lowestTick(dose())).toBe(0);
   });
 });
 

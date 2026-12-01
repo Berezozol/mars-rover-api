@@ -139,14 +139,16 @@
 .filters-panel .note {
   font-size: var(--fs-xs);
   color: var(--text-muted);
-  border-left: 3px solid var(--border-strong);
-  padding-left: var(--s3);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
   margin: 0;
 }
 .filters-panel .note.warn,
 .note.warn {
-  border-left: 3px solid var(--warn);
-  padding-left: var(--s3);
+  background: var(--warn-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
   color: var(--text);
 }
 .time-opts {

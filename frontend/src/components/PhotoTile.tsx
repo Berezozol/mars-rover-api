@@ -38,8 +38,6 @@ export function PhotoTile({ photo: p, from, showRover, eager }: Props) {
       <Link class="tile" href={photoHref(p.id, from)}>
         <Thumb
           sources={thumbSources(p.images)}
-          width={p.width}
-          height={p.height}
           eager={eager}
           alt={`${showRover ? `${roverName(p.rover)}, ` : ""}${p.camera.name}, sol ${p.sol}, ${time} UTC`}
         />

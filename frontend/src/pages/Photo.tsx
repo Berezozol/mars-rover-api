@@ -19,6 +19,7 @@ import { dateTimeUtc, hoursBetween, safeHref, timeOf } from "../lib/format";
 import { feedPath, hasFeed } from "../lib/feed";
 import { useAsync, useRovers, useTitle } from "../lib/hooks";
 import { Link, navigate, qs, safeDecode, useQuery } from "../router";
+import { ApiHint } from "../components/ApiHint";
 
 const SIZES: { value: ImageSize; label: string }[] = [
   { value: "small", label: "Small" },
@@ -760,12 +761,12 @@ function Meta({
           </summary>
           <pre class="raw">{JSON.stringify(photo.extra, null, 2)}</pre>
         </details>
-        <details style={{ marginTop: 8 }}>
-          <summary class="small">Use via API</summary>
-          <pre class="raw">
-            {`GET /api/v2/photos/${photo.id}\nGET /api/v2/photos/${photo.id}/image?size=large`}
-          </pre>
-        </details>
+        <ApiHint
+          lines={[
+            `GET /api/v2/photos/${photo.id}`,
+            `GET /api/v2/photos/${photo.id}/image?size=large`,
+          ]}
+        />
       </section>
     </aside>
   );

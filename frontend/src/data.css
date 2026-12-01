@@ -883,7 +883,7 @@ table.sol-table tr.hl th {
   background: var(--accent-soft);
 }
 table.sol-table tr.hl th {
-  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 700;
 }
 table.sol-table tr:focus-visible {
   outline: 3px solid var(--focus);

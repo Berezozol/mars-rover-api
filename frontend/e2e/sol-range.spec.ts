@@ -373,7 +373,12 @@ test.describe("AC-11 radiation scale in a browser", () => {
               .map(Number),
           ),
         );
-    expect(await lowestTick()).toBe(0);
+    // owner-2-7 AC-2: "Fit to the range" is the default now; the long range starts from zero under an explicit "Auto"
+    expect(await lowestTick()).toBeGreaterThan(0);
+    await page
+      .getByLabel(/vertical scale/i)
+      .selectOption({ label: "Auto (long ranges start at zero)" });
+    await expect.poll(lowestTick).toBe(0);
     await page
       .getByRole("group", { name: /range presets/i })
       .getByRole("button", { name: /Last 120 sols/ })

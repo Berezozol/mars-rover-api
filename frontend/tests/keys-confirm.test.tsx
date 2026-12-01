@@ -4,10 +4,21 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { apiError, json } from "./helpers";
-import { confirmBody, deferred, KEY, mockKeysApi, noContent, TOKEN } from "./keys-helpers";
+import {
+  confirmBody,
+  deferred,
+  enabledDeleteButton,
+  KEY,
+  mockKeysApi,
+  noContent,
+  PREVIEW_ROUTE,
+  previewOk,
+  TOKEN,
+} from "./keys-helpers";
 
 const CONFIRM = "/api/v2/keys/confirm";
 const DELETE_CONFIRM = "/api/v2/account/deletion-confirm";
+const PREVIEW = "/api/v2/account/deletion-preview";
 
 function open(path: string, routes: Parameters<typeof mockKeysApi>[0]) {
   const m = mockKeysApi(routes);
@@ -202,21 +213,29 @@ describe("AC-29 /keys/confirm", () => {
 
 describe("AC-31 /keys/delete#token (step 2)", () => {
   it("AC-31 removes the token from the address at once and sends nothing yet", async () => {
-    const m = open(`/keys/delete#token=${TOKEN}`, { [`POST ${DELETE_CONFIRM}`]: noContent() });
-    await screen.findByRole("button", { name: /yes, delete my data/i });
+    const m = open(`/keys/delete#token=${TOKEN}`, {
+      [PREVIEW_ROUTE]: previewOk,
+      [`POST ${DELETE_CONFIRM}`]: noContent(),
+    });
+    await enabledDeleteButton();
     expect(window.location.hash).toBe("");
     expect(window.location.href).not.toContain(TOKEN);
-    expect(m.calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+    // the link check (deletion-preview) deletes nothing; only the press may call deletion-confirm
+    expect(m.calls.filter((c) => c.method !== "GET" && c.path !== PREVIEW)).toHaveLength(0);
+    expect(m.to("POST", DELETE_CONFIRM)).toHaveLength(0);
     expect(document.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe(
       "no-referrer",
     );
   });
 
   it("AC-31 asks to confirm, then deletes on the button press and says the data is deleted", async () => {
-    const m = open(`/keys/delete#token=${TOKEN}`, { [`POST ${DELETE_CONFIRM}`]: noContent() });
+    const m = open(`/keys/delete#token=${TOKEN}`, {
+      [PREVIEW_ROUTE]: previewOk,
+      [`POST ${DELETE_CONFIRM}`]: noContent(),
+    });
     expect(await screen.findByRole("heading", { name: /delete your data\?/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /no, keep everything/i })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /yes, delete my data/i }));
+    fireEvent.click(await enabledDeleteButton());
     expect(await screen.findByText(/your data has been deleted/i)).toBeTruthy();
     const calls = m.to("POST", DELETE_CONFIRM);
     expect(calls).toHaveLength(1);
@@ -226,9 +245,10 @@ describe("AC-31 /keys/delete#token (step 2)", () => {
   it("AC-31 shows progress and blocks a second press while deleting", async () => {
     const gate = deferred<Response>();
     const m = open(`/keys/delete#token=${TOKEN}`, {
+      [PREVIEW_ROUTE]: previewOk,
       [`POST ${DELETE_CONFIRM}`]: () => gate.promise,
     });
-    fireEvent.click(await screen.findByRole("button", { name: /yes, delete my data/i }));
+    fireEvent.click(await enabledDeleteButton());
     await waitFor(() => expect(m.to("POST", DELETE_CONFIRM)).toHaveLength(1));
     expect((await screen.findByRole("status")).textContent).toMatch(/deleting/i);
     for (const b of screen.getAllByRole("button")) fireEvent.click(b);
@@ -239,9 +259,10 @@ describe("AC-31 /keys/delete#token (step 2)", () => {
 
   it("AC-31 on 400 says the link is stale", async () => {
     open(`/keys/delete#token=${TOKEN}`, {
+      [PREVIEW_ROUTE]: previewOk,
       [`POST ${DELETE_CONFIRM}`]: apiError(400, "invalid_token", "Token is invalid or expired"),
     });
-    fireEvent.click(await screen.findByRole("button", { name: /yes, delete my data/i }));
+    fireEvent.click(await enabledDeleteButton());
     expect(await screen.findByText(/expired or was already used/i)).toBeTruthy();
     expect(screen.queryByText(/your data has been deleted/i)).toBeNull();
   });

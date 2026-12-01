@@ -603,11 +603,6 @@ export function KeysManage() {
           </Link>
         </section>
       )}
-
-      <p class="xsmall mono muted api-line">
-        API: GET /api/v2/account · POST /api/v2/account/keys · DELETE /api/v2/account/keys/{"{id}"}{" "}
-        · DELETE /api/v2/account
-      </p>
     </div>
   );
 }

@@ -24,7 +24,6 @@ import {
   unproject,
   zoomAt,
 } from "../src/lib/mapgeo";
-import { thumbRatio } from "../src/components/Thumb";
 import { findStop, mapHref } from "../src/lib/maplinks";
 import { miniMapGeometry } from "../src/components/LocationBlock";
 
@@ -357,13 +356,5 @@ describe("mini-map and thumbnails", () => {
     // a point far from the route stretches the map: the uncertainty circle shrinks
     const far = miniMapGeometry(traverse(), { lat: 18.5, lon: 77.5 });
     expect(far.uncertaintyPx).toBeLessThan(g.uncertaintyPx);
-  });
-
-  it("thumbRatio uses width/height within a sane range, 4:3 when unknown", () => {
-    expect(thumbRatio(1648, 1200)).toBeCloseTo(1648 / 1200, 10);
-    expect(thumbRatio(null, null)).toBeCloseTo(4 / 3, 10);
-    expect(thumbRatio(undefined, 100)).toBeCloseTo(4 / 3, 10);
-    expect(thumbRatio(5000, 100)).toBe(2.5);
-    expect(thumbRatio(100, 5000)).toBe(0.5);
   });
 });
