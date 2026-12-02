@@ -50,7 +50,10 @@ ITEM_KEYS = [
 ]
 KEY_INFO_KEYS = ["id", "prefix", "created_at", "last_used_at", "revoked_at"]
 ISO_Z = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")
-T0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+# Relative to the real day: the daily cleanup (real clock) deletes old usage rows and inactive
+# accounts, so fixed dates would become time bombs. Seeded accounts stay in the past.
+T0 = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0) - timedelta(days=3)
+USAGE_DAY = datetime.now(UTC).date()
 
 
 async def add_usage(env: KeysApp, key_id: int, account_id: int, day: date, **counts: int) -> None:
@@ -394,8 +397,8 @@ async def test_ac30_delete_account_returns_204_and_removes_everything_of_it(
     env: KeysApp = await make_keys_app()
     key = await account_with_key(env.factory, "gone@example.org")
     keep = await account_with_key(env.factory, "stay@example.org")
-    await add_usage(env, key.id, key.account_id, date(2026, 12, 1), requests=3)
-    await add_usage(env, keep.id, keep.account_id, date(2026, 12, 1), requests=4)
+    await add_usage(env, key.id, key.account_id, USAGE_DAY, requests=3)
+    await add_usage(env, keep.id, keep.account_id, USAGE_DAY, requests=4)
     async with env.admin() as admin:
         response = await admin.delete(f"{ACCOUNTS}/{key.account_id}")
         again = await admin.get(f"{ACCOUNTS}/{key.account_id}")

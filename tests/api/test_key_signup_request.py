@@ -631,7 +631,13 @@ async def test_ac6_a_full_limit_does_not_tell_whether_an_account_exists(
     assert [r["status"] for r in await request_rows(se.factory)] == ["skipped", "skipped"]
 
 
-NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+# The sign-up clock is frozen on the real current UTC day: the daily cleanup job runs at app
+# start on the real clock and removes unsent rows older than 24 hours, so rows stamped on a
+# fixed past date would vanish. Today's 10:00-12:00 is always inside that 24-hour window.
+DAY0 = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+NEXT_DAY0 = DAY0 + timedelta(days=1)
+NOON = DAY0 + timedelta(hours=12)
+RESETS_AT = NEXT_DAY0.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @pytest.mark.parametrize("status", ["pending", "sent", "failed", "skipped", "dropped"])
@@ -651,7 +657,7 @@ async def test_ac6_a_full_limit_answers_with_the_seconds_to_midnight_utc(
     make_keys_app: MakeApp,
 ) -> None:
     se = await make_signup_app(make_keys_app, key_signup_global_per_day=2)
-    now = datetime(2026, 12, 1, 18, 30, 15, tzinfo=UTC)
+    now = DAY0 + timedelta(hours=18, minutes=30, seconds=15)
     se.freeze_signup_clock(now)
     for i in range(2):
         assert (await se.request_key(f"u{i}@example.org")).status_code == 202
@@ -661,23 +667,23 @@ async def test_ac6_a_full_limit_answers_with_the_seconds_to_midnight_utc(
     assert_error(response, 503, "mail_unavailable")
     assert response.headers["retry-after"] == str(5 * 3600 + 29 * 60 + 45)
     error = response.json()["error"]
-    assert error["details"] == {"resets_at": "2026-12-02T00:00:00Z"}
-    assert "2026-12-02" in error["message"]
+    assert error["details"] == {"resets_at": RESETS_AT}
+    assert NEXT_DAY0.strftime("%Y-%m-%d") in error["message"]
 
 
 @pytest.mark.parametrize(
     ("now", "seconds", "resets_at"),
     [
         pytest.param(
-            datetime(2026, 12, 1, 0, 0, 0, tzinfo=UTC),
+            DAY0,
             86400,
-            "2026-12-02T00:00:00Z",
+            RESETS_AT,
             id="just-after-midnight",
         ),
         pytest.param(
-            datetime(2026, 12, 1, 23, 59, 59, tzinfo=UTC),
+            DAY0 + timedelta(hours=23, minutes=59, seconds=59),
             1,
-            "2026-12-02T00:00:00Z",
+            RESETS_AT,
             id="last-second",
         ),
         pytest.param(
@@ -706,12 +712,12 @@ async def test_ac6_after_midnight_utc_requests_are_accepted_again(
     make_keys_app: MakeApp,
 ) -> None:
     se = await make_signup_app(make_keys_app, key_signup_global_per_day=2)
-    se.freeze_signup_clock(datetime(2026, 12, 1, 23, 59, 0, tzinfo=UTC))
+    se.freeze_signup_clock(DAY0 + timedelta(hours=23, minutes=59))
     for i in range(2):
         await se.request_key(f"u{i}@example.org")
     assert_error(await se.request_key("x@example.org"), 503, "mail_unavailable")
 
-    se.freeze_signup_clock(datetime(2026, 12, 2, 0, 0, 0, tzinfo=UTC))
+    se.freeze_signup_clock(NEXT_DAY0)
     accepted = await se.request_key("x@example.org")
 
     assert accepted.status_code == 202
@@ -723,7 +729,7 @@ async def test_ac6_rows_of_yesterday_do_not_count_even_a_minute_before_midnight(
 ) -> None:
     se = await make_signup_app(make_keys_app, key_signup_global_per_day=2)
     se.freeze_signup_clock(NOON)
-    yesterday_late = datetime(2026, 11, 30, 23, 59, 0, tzinfo=UTC)
+    yesterday_late = DAY0 - timedelta(minutes=1)
     await insert_request(se.factory, "a@example.org", status="sent", created_at=yesterday_late)
     await insert_request(se.factory, "b@example.org", status="pending", created_at=yesterday_late)
     await insert_request(
@@ -741,9 +747,7 @@ async def test_ac6_only_todays_rows_count(make_keys_app: MakeApp) -> None:
     await insert_request(
         se.factory, "y@example.org", status="sent", created_at=NOON - timedelta(days=1)
     )
-    await insert_request(
-        se.factory, "a@example.org", status="pending", created_at=datetime(2026, 12, 1, tzinfo=UTC)
-    )
+    await insert_request(se.factory, "a@example.org", status="pending", created_at=DAY0)
 
     assert (await se.request_key("b@example.org")).status_code == 202
     assert_error(await se.request_key("c@example.org"), 503, "mail_unavailable")
