@@ -1,10 +1,23 @@
 name: Deploy
 
-# Runs after every push to master (a merged PR). Spec: docs/proposals/ci-cd-auto-deploy.md,
-# runbook: deploy/README.md, "Auto deploy".
+# KILL SWITCH: does nothing until the repository variable DEPLOY_ENABLED is 'true'. Without it the
+# job `deploy` is skipped (green) and `disabled` prints a notice. Turn it on LAST, after the
+# environments exist and are restricted to master (deploy/README.md, "What the owner must enable
+# first").
+#
+# Starts on a push to master (a PR merged by a person) and on workflow_dispatch (started by
+# automerge.yml after its merge, or by hand: Actions -> Deploy -> Run workflow). A merge made
+# with GITHUB_TOKEN creates no push run; workflow_dispatch is the documented exception.
+# Spec: docs/proposals/ci-cd-auto-deploy.md, runbook: deploy/README.md, "Auto deploy".
 on:
   push:
     branches: [master]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to deploy (40 hex, must be in master). Empty: the head of master."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -19,20 +32,35 @@ env:
   PYTHON_VERSION: "3.13"
 
 jobs:
+  disabled:
+    name: Deploy is switched off
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: vars.DEPLOY_ENABLED != 'true'
+    steps:
+      - run: echo "::notice::Deploy is off (repository variable DEPLOY_ENABLED is not 'true'); nothing was done."
+
+  # The only job that sees the SSH key. Secrets live in the environment `production`, restricted
+  # to the master branch (Settings -> Environments -> production -> Deployment branches): a run
+  # from any other branch does not get them.
   deploy:
     name: Deploy to VPS
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    if: vars.DEPLOY_ENABLED == 'true'
+    environment: production
     env:
       DEPLOY_PAUSED: ${{ vars.DEPLOY_PAUSED }}
       PUBLIC_URL: ${{ vars.PUBLIC_URL }}
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      SHA: ${{ github.sha }}
+    outputs:
+      paused: ${{ steps.pause.outputs.paused }}
+      sha: ${{ steps.commit.outputs.sha }}
 
     steps:
       - name: Check the pause switch
         id: pause
+        env:
+          SHA: ${{ github.sha }}
         run: |
           if [ "${DEPLOY_PAUSED}" = "true" ]; then
             echo "paused=true" >> "$GITHUB_OUTPUT"
@@ -59,11 +87,34 @@ jobs:
             exit 1
           fi
 
-      - name: Check out (smoke.py)
+      - name: Check out
         if: steps.pause.outputs.paused != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # all branches: origin/master is available below
           persist-credentials: false
+
+      # Only a commit that is in master is deployed (the server checks it again, and deploys only
+      # the current tip of master).
+      - name: Choose the commit
+        id: commit
+        if: steps.pause.outputs.paused != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha="${EVENT_SHA}"
+          if [ "${EVENT}" = "workflow_dispatch" ]; then
+            [ "${REF}" = "refs/heads/master" ] || { echo "::error::Run Deploy from master only"; exit 1; }
+            sha="${INPUT_SHA:-$EVENT_SHA}"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a 40-hex commit sha"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/master || { echo "::error::${sha:0:12} is not in master"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Deploying ${sha:0:12}"
 
       - name: Deploy over SSH (forced command)
         if: steps.pause.outputs.paused != 'true'
@@ -71,6 +122,7 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.KNOWN_HOSTS }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
           umask 077
@@ -80,35 +132,72 @@ jobs:
           printf '%s\n' "${KNOWN_HOSTS}" > "$dir/known_hosts"
           chmod 600 "$dir/key" "$dir/known_hosts"
           # The server runs deploy-entry.sh whatever is sent; it accepts only "deploy <sha>".
+          # What comes back is only step names and the result: the full output stays in a log
+          # file on the server (deploy/vps/deploy-entry.sh). The update itself runs detached from
+          # this session, so cancelling the job does not interrupt a migration.
           ssh -i "$dir/key" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=20 \
             -o ServerAliveInterval=30 \
             "deploy@${DEPLOY_HOST}" "deploy ${SHA}"
 
+  # No environment, no secrets: it only asks the public address anonymous questions and prints
+  # what those public endpoints answer.
+  verify:
+    name: Smoke test of the public address
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: deploy
+    if: needs.deploy.result == 'success' && needs.deploy.outputs.paused != 'true'
+    env:
+      PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up uv
-        if: steps.pause.outputs.paused != 'true'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Smoke test of the public address
-        if: steps.pause.outputs.paused != 'true'
-        run: uv run --no-project --with httpx python deploy/smoke.py "${PUBLIC_URL}"
+      # httpx is pinned like uv.lock; --exclude-newer fixes the versions of its dependencies.
+      - name: Smoke test
+        run: >-
+          uv run --no-project --exclude-newer 2026-11-30T00:00:00Z --with "httpx==0.28.1"
+          python deploy/smoke.py "${PUBLIC_URL}"
 
-      # Telegram: skipped silently when the secrets are not set. The token goes to curl through
-      # stdin, not the command line. The server also sends its own messages (deploy-entry.sh).
-      - name: Notify in Telegram
-        if: always() && steps.pause.outputs.paused != 'true'
+  # The only job with the Telegram secrets (environment `notifications`, also restricted to
+  # master). Skipped silently when the secrets are not set. The token goes to curl through stdin.
+  # The server also sends its own messages (deploy-entry.sh).
+  notify:
+    name: Notify in Telegram
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [deploy, verify]
+    if: always() && needs.deploy.result != 'skipped' && needs.deploy.outputs.paused != 'true'
+    environment: notifications
+    steps:
+      - name: Send the message
         env:
-          JOB_STATUS: ${{ job.status }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          SHA: ${{ needs.deploy.outputs.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -n "${TELEGRAM_BOT_TOKEN}" ] && [ -n "${TELEGRAM_CHAT_ID}" ] || { echo "Telegram secrets not set, skipped"; exit 0; }
-          if [ "${JOB_STATUS}" = "success" ]; then text="[mars-ci] deployed ${SHA:0:12}: smoke OK"; else text="[mars-ci] deploy of ${SHA:0:12} FAILED or rolled back: ${RUN_URL}"; fi
+          if [ "${DEPLOY_RESULT}" = "success" ] && [ "${VERIFY_RESULT}" = "success" ]; then
+            text="[mars-ci] deployed ${SHA:0:12}: smoke OK"
+          else
+            text="[mars-ci] deploy of ${SHA:0:12} FAILED or rolled back: ${RUN_URL}"
+          fi
           curl -fsS -m 20 -o /dev/null --config - \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${text}" \

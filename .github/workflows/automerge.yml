@@ -1,48 +1,179 @@
 name: Automerge
 
-# Turns on auto-merge (squash) for PRs from stage-*, fix-*, process/* branches without the
-# label `needs-owner`; GitHub merges when the required checks are green. A PR that gets the
-# label later (migration-guard) has auto-merge turned off again. Needs "Allow auto-merge" in the
-# repository settings. Spec: docs/proposals/ci-cd-auto-deploy.md.
+# KILL SWITCH: does nothing until the repository variable AUTOMERGE_ENABLED is 'true' (Settings ->
+# Secrets and variables -> Actions -> Variables). Without it the job is skipped (green) and a
+# notice says so. Turn it on LAST (deploy/README.md, "What the owner must enable first").
+#
+# Squash-merges a PR from a stage-*, fix-* or process/* branch of this repository when
+#   - it is open, not a draft, targets the default branch, and has no label `needs-owner`;
+#   - every required check is green on the CURRENT head commit: among the check runs of that name
+#     whose provenance is right (expected workflow file and event, this PR; migration-guard only
+#     from the default branch's copy of the workflow), the MOST RECENT one is a success (a run from
+#     elsewhere is ignored: a branch workflow cannot post a fake `migration-guard` success, and a
+#     flag the owner has since cleared does not block the merge for ever);
+#   - GitHub accepts the merge (branch protection / ruleset: code-owner review, strict checks).
+# It then starts Deploy with workflow_dispatch: a merge done with GITHUB_TOKEN creates no `push`
+# run, but workflow_dispatch is exempt from that rule, so no personal token is needed.
+# Triggers come only from workflow files of the default branch (workflow_run, pull_request_target):
+# a PR cannot edit the workflow that merges it. It never checks out or runs code of a PR.
+# After an owner approval that does not touch the label: "Re-run all jobs" of the migration-guard
+# run starts this workflow again. Does not use GitHub's "Allow auto-merge".
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: [CI, migration-guard]
+    types: [completed]
+  pull_request_target:
+    types: [unlabeled, ready_for_review]
 
 permissions:
   contents: read
 
 concurrency:
-  group: automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: automerge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  automerge:
-    name: Enable auto-merge
+  disabled:
+    name: Automerge is switched off
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # Same-repository branches only: a fork PR has a read-only token anyway.
+    timeout-minutes: 2
+    if: vars.AUTOMERGE_ENABLED != 'true'
+    steps:
+      - run: echo "::notice::Automerge is off (repository variable AUTOMERGE_ENABLED is not 'true'); nothing was done."
+
+  automerge:
+    name: Merge when ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only after a finished check that succeeded; fork PRs are skipped in the script.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.draft == false &&
-      (startsWith(github.event.pull_request.head.ref, 'stage-') ||
-       startsWith(github.event.pull_request.head.ref, 'fix-') ||
-       startsWith(github.event.pull_request.head.ref, 'process/'))
+      vars.AUTOMERGE_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     permissions:
       contents: write # merge
       pull-requests: write
+      actions: write # start Deploy (workflow_dispatch)
     env:
       GH_TOKEN: ${{ github.token }}
-      PR_URL: ${{ github.event.pull_request.html_url }}
-      HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'needs-owner') }}
+      PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # name|workflow file|event: job names exactly as in ci.yml / migration-guard.yml (and in the
+      # branch protection or ruleset).
+      REQUIRED_CHECKS: |
+        Lint, migrations, tests|ci.yml|pull_request
+        Frontend|ci.yml|pull_request
+        Docker build|ci.yml|pull_request
+        migration-guard|migration-guard.yml|pull_request_target
 
     steps:
-      - name: Enable or disable auto-merge
+      - name: Merge and deploy when ready
         run: |
-          # Read the labels now, not from the event payload (it can be stale).
-          live="$(gh pr view "$PR_URL" --json labels --jq '[.labels[].name] | index("needs-owner") != null')"
-          if [ "$HAS_LABEL" = "true" ] || [ "$live" = "true" ]; then
-            echo "Label needs-owner: auto-merge stays off"
-            gh pr merge --disable-auto "$PR_URL" || true
-          else
-            gh pr merge --auto --squash --delete-branch "$PR_URL"
+          set -euo pipefail
+          skip() { echo "::notice::not merging: $*"; exit 0; }
+          [ -n "${PR}" ] || skip "no pull request in the event"
+
+          view() {
+            gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+              --json state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,labels
+          }
+          # Prints "" when the PR is mergeable by our rules, else the reason.
+          problem() {
+            local info="$1" ref
+            field() { jq -r "$1" <<<"$info"; }
+            [ "$(field .state)" = "OPEN" ] || { echo "PR is not open"; return; }
+            [ "$(field .isDraft)" = "false" ] || { echo "PR is a draft"; return; }
+            [ "$(field .isCrossRepository)" = "false" ] || { echo "PR is from a fork"; return; }
+            [ "$(field .baseRefName)" = "$DEFAULT_BRANCH" ] || { echo "PR does not target $DEFAULT_BRANCH"; return; }
+            ref="$(field .headRefName)"
+            [[ "$ref" =~ ^(stage-|fix-|process/) ]] || { echo "branch is not stage-*, fix-* or process/*"; return; }
+            [ "$(field '[.labels[].name] | index("needs-owner") != null')" = "false" ] || { echo "label needs-owner"; return; }
+          }
+
+          info="$(view)"
+          reason="$(problem "$info")"
+          [ -z "$reason" ] || skip "$reason"
+          sha="$(jq -r .headRefOid <<<"$info")"
+
+          # Provenance of a check run, judged on the workflow runs of its check suite. Prints
+          # true or false. Every uncertain case is false (= not merged), never true:
+          #   * exactly ONE workflow run in the suite;
+          #   * its event, repository and `pull_requests` match (this PR number is listed);
+          #   * the path is the expected workflow file. The path is NOT stripped of an "@ref"
+          #     suffix: either the bare file name, or the file at the one ref allowed below;
+          #   * pull_request_target (migration-guard): the run must be the DEFAULT BRANCH's copy of
+          #     the workflow, otherwise a PR opened against an attacker's own base branch with a
+          #     modified migration-guard.yml could post a green check on a head sha shared with
+          #     this PR: head_branch (or the "@refs/heads/<branch>" suffix) must be the default
+          #     branch, and the PR entry must have base.ref = the default branch;
+          #   * pull_request (CI): head_sha must be this head commit (the CI workflow comes from the
+          #     PR itself; it lives under .github/ and so needs the owner anyway).
+          # NOT verifiable offline (see deploy/README.md, 2a, test PR): that the API fills `path`,
+          # `head_branch` and `pull_requests` for pull_request_target runs as assumed. If it does not,
+          # the check is never accepted and nothing merges: it fails safe.
+          # shellcheck disable=SC2016
+          prov='(.workflow_runs // []) as $r
+            | (($r | length) == 1)
+              and ($r[0]
+                | (".github/workflows/" + $file) as $p
+                | (.path // "") as $path
+                | ((.pull_requests // []) | map(select(.number == $pr))) as $mine
+                | ((.event // "") == $event)
+                  and (((.repository.full_name // "") | ascii_downcase) == ($repo | ascii_downcase))
+                  and (($mine | length) >= 1)
+                  and (if $event == "pull_request_target" then
+                         ($path == $p or $path == ($p + "@refs/heads/" + $dflt))
+                         and ((.head_branch // "") == $dflt or $path == ($p + "@refs/heads/" + $dflt))
+                         and ($mine | all(.base.ref == $dflt))
+                       else
+                         ($path == $p or $path == ($p + "@refs/pull/" + ($pr | tostring) + "/merge"))
+                         and ((.head_sha // "") == $sha)
+                       end))'
+
+          while IFS='|' read -r name file event; do
+            [ -n "$name" ] || continue
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" --paginate \
+              | jq -s -c --arg n "$name" '[.[].check_runs[] | select(.name == $n and (.app.slug // "") == "github-actions")]')" \
+              || skip "cannot read the check runs of ${sha:0:12}"
+            [ "$(jq length <<<"$runs")" -ge 1 ] || skip "check '$name' has not run on ${sha:0:12}"
+            # First keep only the check runs with the right provenance (a run that came from
+            # elsewhere is ignored, it can neither help nor block), then judge the most recent one.
+            good="[]"
+            for suite in $(jq -r '[.[].check_suite.id] | unique | .[]' <<<"$runs"); do
+              wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?check_suite_id=$suite")" \
+                || skip "cannot read the workflow run behind check '$name'"
+              if [ "$(jq -r --arg file "$file" --arg event "$event" --arg dflt "$DEFAULT_BRANCH" \
+                  --arg repo "$GITHUB_REPOSITORY" --arg sha "$sha" --argjson pr "$PR" "$prov" <<<"$wf")" = "true" ]; then
+                good="$(jq -c --argjson s "$suite" '. + [$s]' <<<"$good")"
+              fi
+            done
+            # Most recent per name: by completed_at (a run still going counts as newest, and is not
+            # a success), tie by id. An older failure that the guard has since cleared is history.
+            latest="$(jq -c --argjson good "$good" '
+              [.[] | select(.check_suite.id as $i | $good | index($i) != null)]
+              | sort_by([(.completed_at // "9999"), .id]) | last // empty' <<<"$runs")"
+            [ -n "$latest" ] || skip "no check '$name' on ${sha:0:12} comes from $file on $event for PR #$PR"
+            [ "$(jq -r '(.status // "") + "/" + (.conclusion // "")' <<<"$latest")" = "completed/success" ] \
+              || skip "the latest check '$name' on ${sha:0:12} is not a success (yet)"
+          done <<<"$REQUIRED_CHECKS"
+
+          # Look again right before merging: the PR may have changed while the checks were read.
+          info2="$(view)"
+          reason="$(problem "$info2")"
+          [ -z "$reason" ] || skip "$reason (changed while checking)"
+          [ "$(jq -r .headRefOid <<<"$info2")" = "$sha" ] || skip "the branch moved while checking"
+
+          # --match-head-commit: refuse if the branch moved after the checks above.
+          if ! gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$sha"; then
+            skip "GitHub refused the merge (code-owner review missing or checks pending)"
           fi
+          merged="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json mergeCommit --jq .mergeCommit.oid)"
+          [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::merged, but no merge commit sha"; exit 1; }
+          echo "Merged PR #${PR} as ${merged:0:12}; starting Deploy"
+          for attempt in 1 2 3 4; do
+            if gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "sha=$merged"; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          echo "::error::PR #${PR} IS MERGED as ${merged:0:12} but Deploy was NOT started. Start it by hand: Actions -> Deploy -> Run workflow (branch ${DEFAULT_BRANCH}, empty sha), or: gh workflow run deploy.yml --ref ${DEFAULT_BRANCH}"
+          exit 1

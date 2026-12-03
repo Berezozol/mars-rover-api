@@ -278,44 +278,303 @@ and reloads Caddy after `caddy validate`), or by hand
 
 ### 2a. Auto deploy (GitHub Actions)
 
-Spec: `docs/proposals/ci-cd-auto-deploy.md`. Flow: PR from `stage-*`, `fix-*` or `process/*` ->
-required checks green -> `automerge.yml` merges (squash) unless the label `needs-owner` is set
-(`migration-guard.yml` sets it for destructive migrations and for changes of `docs/API.md` /
-`docs/LEGACY-API.md`) -> push to `master` -> `deploy.yml`:
-SSH to the VPS with the deploy key -> forced command `deploy-entry.sh deploy <sha>` -> checks
-the SHA is in `origin/master`, remembers `APP_TAG`, runs `update.sh --skip-pull` (backup,
-migrations, restart), waits for `/health`, runs `smoke.py` on `127.0.0.1:8000` -> on any failure
-puts the previous `APP_TAG` back (`docker compose up -d app`), notifies Telegram, exits 1 ->
-the job runs `smoke.py` against `PUBLIC_URL` and reports to Telegram. One deploy at a time
-(`concurrency: deploy-prod`, a running one is not cancelled). The rollback never touches the
-database: migrations in a PR must be backward compatible (add first, drop in a later PR).
+Spec: `docs/proposals/ci-cd-auto-deploy.md`. **The pipeline is OFF until the owner has done the
+checklist below, and it is switched on by two repository variables as the LAST step:**
+`AUTOMERGE_ENABLED=true` (for `automerge.yml`) and `DEPLOY_ENABLED=true` (for `deploy.yml`).
+Without them both workflows skip cleanly (green, with a notice): merging this change to `master`
+does not start anything. Never turn it on first and protect later.
 
-**GitHub settings** (owner, once):
+Flow:
 
-| Where | Name | Value |
+1. A PR from `stage-*`, `fix-*` or `process/*` (same repository). CI (`Lint, migrations, tests`,
+   `Frontend`, `Docker build`) and `migration-guard` run.
+2. `migration-guard` runs on `pull_request_target`: its workflow file and the guard script come
+   from the **default branch**, never from the PR, and it executes no PR code (default branch
+   checked out, PR head fetched as git objects only). It fails if the PR does not target the
+   default branch. It goes red, with the label `needs-owner` and one comment per head commit, when
+   the PR touches a protected path (`.github/**`, `deploy/**`, `Dockerfile*`, `.dockerignore`,
+   `alembic.ini`, `pyproject.toml`, `uv.lock`, everything under `app/db/`, anything whose name
+   starts with `app/__init__`, `app/core/__init__` or `app/core/config` (file with any suffix, or a
+   directory: a package directory or a compiled module shadows the `.py` file), root-level `*.py`,
+   any `.so`, `.pyd`, `.pyc`, `.pth`, `.dll` or `.dylib` file anywhere, `migrations/**` other
+   than `versions/*.py`, `docs/API.md`, `docs/LEGACY-API.md`) or adds a migration that is not
+   **provably additive** (a whitelist, policy in the docstring of
+   `.github/scripts/migration_guard.py`: parse-only, never executes, fails closed; the label is
+   removed again by a later push that no longer has a reason). Raw SQL in `op.execute` is allowed
+   only as ONE statement of these shapes: `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS]`,
+   a single `ALTER TABLE ... ADD COLUMN ...`, or `COMMENT ON TABLE|COLUMN|INDEX ... IS '...'`; raw
+   `INSERT`, `CREATE TABLE` and `CREATE SEQUENCE` need the owner (tables go through
+   `op.create_table`).
+   CODEOWNERS (`.github/CODEOWNERS`) asks the owner to review the same paths, **and every
+   migration PR** (`/migrations/**`): decision of 2026-11-30, the guard is the second line. Do not
+   expect additive migrations to auto-merge: they wait for the owner's code-owner review.
+3. `automerge.yml` (default-branch workflow, triggered by `workflow_run` of CI / `migration-guard`
+   and by `pull_request_target` label and ready events) merges (squash) when the PR is open, not a
+   draft, same repository, no `needs-owner`, and for each required check name the **most recent**
+   check run (by `completed_at`, tie by id) among those with the right provenance is a success on
+   the current head commit. Provenance: a GitHub Actions check run whose workflow run is the
+   expected file and event, lists this PR, and for `migration-guard` is the **default branch's**
+   copy of the workflow (`head_branch` / `@refs/heads/<default>`, PR base = default branch; the
+   `@ref` is not stripped), so a PR opened against an attacker's own base branch with a modified
+   workflow cannot satisfy it; for CI the run is for this head sha. Runs without that provenance
+   are ignored; older failures that a newer right-provenance success has replaced do not block
+   (otherwise a PR the guard once flagged could never merge after the owner approves). The base is still the default branch right
+   before the merge, and GitHub accepts the merge (ruleset). Then it starts `deploy.yml` with
+   `workflow_dispatch` (a merge made with `GITHUB_TOKEN` creates no `push` runs;
+   `workflow_dispatch` is the documented exception). If the dispatch fails four times the job goes
+   red and says so: start it by hand (Actions -> Deploy -> Run workflow, branch `master`, empty
+   sha). It does not use GitHub's "Allow auto-merge". After the owner approves a PR that was not
+   flagged, nothing starts the workflow by itself: "Re-run all jobs" of the `migration-guard` run.
+4. `deploy.yml` (also on `push` to `master`, for a PR merged by hand): job `deploy` in the
+   environment `production` (the only job with the SSH key): SSH to the VPS -> forced command
+   `deploy-entry.sh`, which accepts only `deploy <40-hex sha>`, takes the deploy lock and starts the
+   worker detached. Then job `verify` (no secrets) runs `smoke.py` against `PUBLIC_URL` (httpx
+   pinned, `--exclude-newer`), and job `notify` (environment `notifications`, the only one with the
+   Telegram secrets) sends the message.
+5. The server deploys **only the current tip of `origin/master`**. A requested older commit that
+   is in master deploys the tip; a commit already contained in the running version, or the tip that
+   is running and healthy, answers `RESULT OK already deployed` and does nothing (so repeated
+   runs by anyone with Actions write cannot restart the app in a loop). A tip that failed and was
+   rolled back is refused (`RESULT FAILED ... failed before`) until a new commit arrives; to retry
+   the same commit: as `deploy` `rm /srv/mars/deploy-logs/failed-sha`, then re-run Deploy. The marker
+   is written only for failures at steps 5-9 (migrations, app start, health, smoke); a failure at
+   steps 0-4 (fetch, clone, build, compose files, backup: nothing changed) is treated as transient
+   and a plain re-run of Deploy retries. The Telegram message and the `RESULT` line say which case
+   it is and how to retry. The update step is limited to 20 minutes and the smoke container to
+   3 minutes (`timeout`, then KILL; the smoke container also has `--pids-limit 256`), so a hung
+   image cannot hold the deploy lock for ever.
+6. The worker (full output to `/srv/mars/deploy-logs/deploy-<time>-<sha>.log`, mode 0600, the 20
+   newest kept) fast-forwards the clone, runs `update.sh --skip-pull` (build, backup, migrations,
+   restart), waits for `/health` on `127.0.0.1:8000`, then runs `smoke.py` in a container that
+   joins the compose network and talks to the `app` service (`--public-url` from `PUBLIC_BASE_URL`;
+   no `--network host`: a host-network container of the tested image could reach Caddy's admin API
+   on `localhost:2019`). Coverage lost compared with the old host-network run: the checks through
+   Caddy (HTTPS, scheme of redirects, headers); the public smoke of the `verify` job does them
+   right after. The public Actions log gets only step names and the result line (`RESULT OK ...`,
+   `RESULT FAILED ...`, `RESULT ROLLED BACK ...`): no health bodies, paths or error text.
+7. One deploy at a time (`concurrency: deploy-prod`, a running one is not cancelled; on the server
+   `/srv/mars/.deploy.lock`).
+
+**What a failure does** (the database is never restored automatically; migrations in a PR must be
+backward compatible: add first, drop in a later PR; the one thing the rollback does to the database
+service is to start its container again with the restored compose file):
+
+| Failed at | Automatic action | Operator |
 |---|---|---|
-| Secret | `DEPLOY_SSH_KEY` | private deploy key (below) |
-| Secret | `DEPLOY_HOST` | VPS address (the `deploy` user is fixed in the workflow) |
-| Secret | `KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <host>`, compared with the fingerprint in the provider console |
-| Secret (optional) | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | same bot as the alerts; without them the step is skipped |
-| Variable | `PUBLIC_URL` | public address, no trailing slash |
-| Variable (pause) | `DEPLOY_PAUSED` | `true` stops deploys |
-| Settings | General -> Allow auto-merge | on |
-| Settings | Branch protection `master` | require a PR and the checks `Lint, migrations, tests`, `Frontend`, `Docker build`, `migration-guard` |
+| clone, build, compose files, database/backup (steps 0-4) | clone and `/srv/mars/{compose.yml,Caddyfile,db-roles.sql}` put back to the previous commit; from step 3 on the `db` container is brought up again with the restored compose file; the running app was never touched | read the log, fix, push again |
+| migrations (step 5) | clone and files put back and `db` brought up; **no** action on the database or the app (the old app still runs; transactional DDL usually leaves the schema unchanged, `CREATE INDEX CONCURRENTLY` can leave an INVALID index); Telegram alert, result `FAILED ... NO automatic database action` | read the log; fix forward with a new commit, or restore the `preupdate-*` backup (section 3) - only with the owner's decision |
+| app restart, `/health`, `smoke.py` (steps 6-9) | previous `APP_TAG`, clone and compose files back, `db` up, `up -d app caddy`, Caddy reload, health wait (`ROLLED BACK ..., health OK` or `HEALTH STILL FAILING`); Telegram; job red | read the log; revert the bad commit through a PR; migrations stay applied |
+
+The rollback accepts a previous tag only if it matches `^[0-9a-f]{12}$` (what `update.sh` writes:
+`git rev-parse --short=12`). Residual risk: git may abbreviate longer than 12 characters on a
+collision; such a tag would not match and the rollback would stop and alert instead of guessing.
+The tag format is deliberately unchanged.
+
+**`RESULT UNKNOWN`** (the job waited 25 minutes and left): the update is still running on the
+server by itself. As `deploy`: `ls -t /srv/mars/deploy-logs/ | head`, `tail -f` the newest
+`deploy-*.log`, `pgrep -af deploy-entry`; the last `RESULT` line of the matching `status-*` file is
+the verdict. Do not start a second update: it exits 1 while the lock is held.
+
+**Survives a dropped SSH session.** The worker runs under `setsid` (own session, no terminal,
+SIGHUP and SIGPIPE ignored, stdin closed), not as a child of the SSH session, and holds the lock
+through the inherited fd 9; git runs with `gc.auto=0` and without fd 9, so a background gc cannot
+hold the lock. A cancelled job or a timeout only stops the waiting side. Needs `setsid` and
+`flock` (util-linux, in Ubuntu/Debian), no sudo rule, and the server check in the checklist
+(`KillUserProcesses`).
+
+**Lock.** `mars_deploy_lock` (`deploy/vps/lib.sh`) holds `/srv/mars/.deploy.lock` on fd 9.
+`update.sh` takes it; `deploy-entry.sh` takes it first with inline code and its worker passes it
+on (fd 9 plus the exported `MARS_DEPLOY_LOCK_HELD=1`; the nested call re-locks the inherited fd),
+so `update.sh` inside the worker does not deadlock. A manual `update.sh` or `/release` during a
+deploy exits 1 at once. The lock file must belong to `deploy`: if root created it (`sudo
+update.sh`), opening fails with a message; `sudo chown deploy /srv/mars/.deploy.lock`.
+
+#### What the owner must enable first (nothing here is done by an agent)
+
+Every item is **owner-only** (repository settings, secrets, the server). **Do not turn the
+pipeline on (the two variables, the last item) before items 1-9 and the additional checks (i)-(vi) below are done.**
+
+1. **Open agent PRs:** close them or mark them as drafts before merging the first PR, so no stale
+   branch is picked up the moment the workflows exist on `master`.
+2. **Merge this change (the first PR) yourself, by hand.** GitHub reads CODEOWNERS and the
+   workflow files from the base branch: the PR that introduces them is judged by the old rules
+   (no guard, no CODEOWNERS yet). Make sure `.github/CODEOWNERS` is in that commit (it is a new
+   file).
+3. **Create the label `needs-owner`** beforehand (Issues -> Labels; red). The guard also creates it
+   if missing, but a PR that is flagged before it exists is labelled late.
+4. **Ruleset for `master`** (Settings -> Rules -> Rulesets, a *ruleset*: classic branch protection
+   cannot express "0 approvals, but a code owner must review"):
+   - require a pull request; required approvals 0; **Require review from Code Owners**; dismiss
+     stale approvals when new commits are pushed; **Require approval of the most recent
+     reviewable push**;
+   - require status checks, **strict (branch up to date)**, exactly: `Lint, migrations, tests`,
+     `Frontend`, `Docker build`, `migration-guard` (a check only shows up in the picker after it
+     has run in the last 7 days: open a harmless PR first so all four have run);
+   - block force pushes, block deletion; bypass list: see "Owner-authored PRs" below.
+5. **The agents' credential** (the real control over what an agent can do): a separate GitHub
+   account that has **no SSH keys and no OAuth / Git Credential Manager login** (an SSH key or an
+   OAuth token carries the account's full push rights, workflow files included) and works only
+   over HTTPS with a fine-grained token scoped to this repository, with only *Contents: write* and *Pull requests: write* on this
+   repository and **without** Workflows, Actions write, Administration, Secrets, Variables,
+   Environments; not a code owner, not an admin. Note: "Workflow permissions: read-only by default"
+   does **not** restrict a workflow in a same-repository branch that declares its own
+   `permissions:`; without the *Workflows* permission the agent cannot push changes to
+   `.github/workflows/`, which is what matters. Agents must never use the owner's account (item
+   below, "Owner-authored PRs"). Check: the agent account's Settings -> SSH and GPG keys is
+   empty, Settings -> Applications has no authorised OAuth apps (revoke them), and the token's
+   permission list shows no Workflows, Actions, Administration, Secrets, Variables or Environments.
+6. **Environments** (Settings -> Environments), **before the first Deploy run and before any
+   secret is put in**: create `production` and `notifications`; in both, Deployment branches ->
+   "Selected branches": `master` only. Then put the secrets **into the environments** (and delete
+   repository-level copies): in `production`: `DEPLOY_SSH_KEY`, `DEPLOY_HOST`, `KNOWN_HOSTS`;
+   in `notifications`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Variables (repository):
+   `PUBLIC_URL`, `DEPLOY_PAUSED`. Optional "Required reviewers: you" on `production` as a last gate.
+7. **Settings -> Actions -> General:** "Allow GitHub Actions to create and approve pull requests"
+   off; "Require approval for first-time contributors" (or all outside collaborators); workflow
+   permissions read-only by default (hygiene; see item 5 for why it is not the control).
+   **"Allow auto-merge" stays OFF** (`automerge.yml` does not use it).
+8. **On the VPS:** the deploy key and `authorized_keys` line (below), host key fingerprint compared
+   with the provider console before filling `KNOWN_HOSTS`; sshd has no `AcceptEnv` beyond
+   `LC_*`/`LANG` and `PermitUserEnvironment no` (`sshd -T | grep -iE 'acceptenv|permituserenvironment'`);
+   **logind must not kill the user's processes at logout** (own check:
+   `grep -i KillUserProcesses /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*` must say `no`,
+   the Ubuntu/Debian default; if `yes`, set `no` or run `loginctl enable-linger deploy` once as
+   root). Optionally install the entry script root-owned (below).
+9. **Before this step do the checks (i), (ii), (iii) and (vii) below** (no owner credentials in
+   the agents' environment, no repository-level secrets, bypass list only "Repository admin, for
+   pull requests only", CODEOWNERS valid): the test already switches automerge on.
+   **Test with the switches in this order:** set `AUTOMERGE_ENABLED=true` first (with
+   `DEPLOY_ENABLED` unset): a harmless README PR from the agent account must merge by itself (the
+   deploy job shows "switched off"); a PR that edits `deploy/README.md` or a migration must stay
+   red with the label until you approve it and remove the label; a PR whose `needs-owner` label
+   you remove without approving must be re-labelled and stay red. Then set `DEPLOY_ENABLED=true`
+   and repeat the harmless PR end to end.
+10. **LAST: the two variables** `AUTOMERGE_ENABLED=true` and `DEPLOY_ENABLED=true` (if not already
+    set by the tests). To stop everything: set either to `false`/delete it; `DEPLOY_PAUSED=true`
+    keeps merging but pauses deploys.
+
+Additional checks, all owner-only; (i)-(iii) and (vii) before step 9, the rest before step 10:
+
+- **(i) No credentials of the owner's GitHub account in the agents' environment.** The guard counts a
+  PR whose author is the repository owner as approved, so an agent that can act as the owner can
+  push a protected change through. On the machine and the OS user the agents run as, check: `gh auth
+  status` (must show only the agent account or nothing), the Git Credential Manager / credential
+  helper store (`git credential-manager github list`, Windows Credential Manager entries for
+  `github.com`), SSH keys in `~/.ssh` that are registered on the owner's account (Settings -> SSH
+  keys lists them), a `GH_TOKEN` / `GITHUB_TOKEN` in the environment or in tool settings, and GitHub
+  apps or OAuth tokens that act as the user (Settings -> Applications). If any exists, remove it or
+  the owner-authored rule is not safe.
+- **(ii) No repository-level secrets at all.** Secrets live only in the environments `production`
+  and `notifications` (item 6). A `pull_request_target` run started from a PR against a foreign base
+  branch would receive repository-level secrets. Settings -> Secrets and variables -> Actions ->
+  Repository secrets must be empty.
+- **(iii) The ruleset bypass list** contains only "Repository admin, for pull requests only": no
+  GitHub Actions, no deploy keys, no apps. The owner account has 2FA and no narrow personal tokens
+  (fine-grained or classic) with Contents or Pull requests write; revoke old ones.
+- **(vii) CODEOWNERS is valid.** Open `.github/CODEOWNERS` on GitHub (default branch): it must show
+  no errors (an invalid line is silently ignored, and the code-owner review then protects
+  nothing), and `@Berezozol` must have write access to the repository (a code owner without
+  write access is ignored too).
+- **(iv) On the test PR** (step 9) open the PR's checks and confirm that the `migration-guard` check is
+  on the PR **head sha** (`gh api repos/OWNER/REPO/commits/<head sha>/check-runs --jq
+  '.check_runs[].name'`) and that its workflow run lists the PR (`gh api
+  'repos/OWNER/REPO/actions/runs?check_suite_id=<id>' --jq '.workflow_runs[0] | {path, event,
+  head_branch, pull_requests: [.pull_requests[].number]}'`: `pull_requests` not empty, `event`
+  `pull_request_target`, `head_branch` the default branch). If any of that is different the
+  automerge never accepts the check and nothing merges: it fails safe, and the workflow's provenance
+  filter must be adjusted by the owner after looking at the real output.
+- **(v) If the repository ever becomes private**, the guard's `git fetch origin refs/pull/N/head`
+  needs a token for the checkout (`persist-credentials: false` is set today; give the fetch an
+  explicit read-only token for that step only) and the Actions settings above must be re-checked.
+- **(vi) Deferred tasks, put them into `docs/PLAN.md`:** a non-superuser migration role with an
+  `env.py` that does not import `app/` (removes the whole "code env.py imports" class of risks
+  from the guard); Caddy's admin API on a unix socket instead of `localhost:2019`; image tags that
+  are full 40-character shas (the 12-character `APP_TAG` can collide).
+- **Strict required checks, no auto-update:** with "branch up to date" required, every other open PR
+  waits (checks pending, merge refused) until its branch is updated against the new `master`. The
+  pipeline does not update branches by itself: update them by hand or let the agents rebase.
+
+**Owner-authored PRs (decision of 2026-11-30).** Agents always work under the separate account of
+item 5. The guard's approval check treats a PR whose **author** (the PR's `user.login` read from
+the API, compared with the repository owner; commit authorship is not used) is the repository
+owner as approved. This is safe **only because agents never use the owner's account**: anything
+pushed or opened with the owner's credentials passes the guard's owner check (the ruleset's
+code-owner review still applies). GitHub's own code-owner review cannot be given by the author of
+the PR, so the owner's PRs on protected paths need one of two settings, and the owner chooses
+which one to pay for:
+- *ruleset bypass for the owner* (Repository admin role, "bypass mode: for pull requests only"):
+  the owner merges their own PR with the "bypass rules" option; direct pushes stay blocked. Cost:
+  that merge can also skip the required checks, so look at them first. This is the setting that
+  makes decision 2 work.
+- *no bypass*: the owner's PRs on protected paths cannot merge; the owner hands such changes to
+  the agent account (and approves them there), or changes the ruleset temporarily and puts it back
+  (document it in the PR).
+
+**Owner flow for a flagged PR** (label `needs-owner`, `migration-guard` red): read the comment,
+review the diff, **approve first** (Files changed -> Review -> Approve, as a code owner), **then
+remove the label** `needs-owner`: the removal runs `migration-guard` again, which goes green when
+your approval is on the current head commit (a later push invalidates it); then `automerge` merges
+and deploys. In the other order (label removed first) the guard sees no approval, puts the label
+back and stays red: approve, then remove the label again.
+Do not use the label as a manual hold (the guard removes it when a push no longer has a reason):
+use a draft PR.
+
+**Decisions taken (2026-11-30).** (1) Every migration PR needs the owner's review through
+CODEOWNERS. (2) Owner-authored PRs: above. (3) CODEOWNERS and the guard also cover everything under `app/db/`,
+the prefixes `app/__init*`, `app/core/__init*`, `app/core/config*` (files of any suffix and
+directories: a package directory or a compiled `.so` module is preferred by Python over the `.py`
+file), `pyproject.toml`, `uv.lock`, and compiled or auto-loaded files anywhere (`*.so`, `*.pyd`,
+`*.pyc`, `*.pth`, `*.dll`, `*.dylib`): `migrations/env.py` imports `app.core.config`,
+`app.db.models` and `app.db.base` (and Python runs the `__init__` files on the way), and `alembic`
+starts from the
+repository root, where a new top-level module could shadow a library (root-level `*.py` is
+covered). Migrations still run as the Postgres superuser `mars`: a non-superuser migration role
+(server change) and an `env.py` that does not import `app/` are a separate later task; until
+then anything those modules would import from the rest of `app/` would be unguarded (today they
+import nothing else from `app/`). (4) Moving Caddy's admin API from `localhost:2019` to a unix
+socket (Caddyfile and `update.sh` reload) is a separate later change.
 
 **Deploy key.** On your computer: `ssh-keygen -t ed25519 -N "" -C mars-deploy -f mars-deploy`;
 paste `mars-deploy` into the secret `DEPLOY_SSH_KEY`, then delete both files after the public
 one is installed. On the VPS, in `/home/deploy/.ssh/authorized_keys` (one line):
 
 ```
-command="/srv/mars/repo/deploy/vps/deploy-entry.sh",restrict ssh-ed25519 AAAA... mars-deploy
+command="/usr/local/sbin/mars-deploy-entry",restrict ssh-ed25519 AAAA... mars-deploy
 ```
+
+(Until the entry script is installed outside the clone, use
+`command="/srv/mars/repo/deploy/vps/deploy-entry.sh",restrict`.)
 
 `restrict` turns off forwarding, a TTY and agent use; the forced command ignores whatever the
 client asks for and accepts only `deploy <40-hex sha>`. Check: `ssh -i mars-deploy deploy@HOST id`
 must print `deploy-entry: refused ...`, and `ssh -i mars-deploy deploy@HOST bash` must not
-give a shell. Note that the script is read from the repository clone: a commit that changes
-`deploy-entry.sh` takes effect with the next deploy.
+give a shell.
+
+**Entry script outside the clone (recommended; do it once as root, deliberately).**
+
+```
+sudo install -o root -g root -m 0755 /srv/mars/repo/deploy/vps/deploy-entry.sh /usr/local/sbin/mars-deploy-entry
+# authorized_keys: command="/usr/local/sbin/mars-deploy-entry",restrict ssh-ed25519 ...
+```
+
+It finds `lib.sh` and `update.sh` in the clone. To update it after a reviewed change of
+`deploy-entry.sh`: read the diff, then run the same `install` command again. What this protects,
+honestly: the **front gate** is code in that one root-owned file and nothing from the clone runs
+before it has finished: the accepted command (`deploy <sha>`), the `is-ancestor` and tip checks,
+the already-deployed and failed-tip logic, the lock, the detached start (the foreground does not
+source `lib.sh`, and uses `git` and `flock` from the system `PATH`, not functions from the clone).
+What it does **not** protect: the worker then runs `lib.sh`, `update.sh` and `smoke.py` from the
+merged commit as `deploy`, and `deploy` has docker access (root-equivalent). A malicious commit
+that gets merged still runs on the server. The real protection against that is the ruleset,
+CODEOWNERS, the guard and the agents' credential above.
+
+The root-owned install protects against **"the next commit changes the gate"** (a merged commit
+cannot rewrite the front gate that decides the next deploy). It does **not** protect against an
+already compromised `deploy` account: code that has run once as `deploy` can plant a git hook or a
+`core.*` / `include` setting in the clone's `.git`, an alias or `~/.bashrc` / `~/.profile` entry,
+or a file the worker sources later, and the root-owned file still calls `git` and `bash` as
+`deploy`. Treat a deploy that ran something unreviewed as a server compromise (rebuild the clone,
+check `~/.bashrc`, `~/.ssh`, cron, rotate the secrets), not as something the install undoes.
 
 **Pause.** Repository -> Settings -> Variables -> `DEPLOY_PAUSED=true`: PRs still merge, the
 deploy job skips with a notice. Resume: set it to `false` and re-run the last `Deploy` run from
@@ -329,15 +588,37 @@ the Actions tab (or run `update.sh` by hand).
 not needed, nothing else depends on Actions. `deploy-entry.sh` can also be tried by hand on the
 server: `SSH_ORIGINAL_COMMAND="deploy <sha>" /srv/mars/repo/deploy/vps/deploy-entry.sh`.
 
-**Migration guard by hand.** `python .github/scripts/migration_guard.py --base <sha> --head <sha>`
-(exit 0 clean, 1 reasons printed, 2 error). Cases to check (file mode, `--status-file list.txt
---root DIR`, list lines like `A migrations/versions/x.py`):
-1. new migration with `op.add_column` / `op.create_index` only -> exit 0;
-2. `op.drop_column` in `upgrade()` -> exit 1; the same call only in `downgrade()` -> exit 0;
-3. `op.rename_table` or `alter_column(new_column_name=...)` -> exit 1;
-4. `alter_column(..., type_=...)` or `nullable=False` -> exit 1; `op.execute("ALTER TABLE ... DROP ...")` -> exit 1;
-5. line `M migrations/versions/existing.py` (edit of an applied migration) -> exit 1;
-6. `M docs/API.md` or `M docs/LEGACY-API.md` -> exit 1; `M docs/ARCHITECTURE.md` -> exit 0.
+**Logs of a deploy.** `ls -t /srv/mars/deploy-logs/` (as `deploy`): `deploy-<time>-<sha>.log` is
+the complete output, `status-*` the public lines, `entry.log` errors of the validation part,
+`failed-sha` the tip that was rolled back.
+
+**Migration guard by hand.** `python3 -I .github/scripts/migration_guard.py --base <sha> --head <sha>`
+(exit 0 clean, 1 reasons printed, 2 error: the check must fail on 2). File mode:
+`--status-file list.txt --root DIR`, list lines like `A migrations/versions/x.py`; the other
+migrations in `DIR/migrations/versions` are the base chain. The policy is a whitelist, so false
+positives are expected and accepted: of the 21 existing migrations 7 pass (the others use
+helpers, seed data, raw `INSERT`, `UPDATE`, `ondelete="CASCADE"`, a column named `role`, `SET
+LOCAL`, several actions in one `ALTER TABLE`, `op.alter_column`). A flagged migration costs the owner a look; a
+missed `DROP` would cost data. Cases to check:
+1. new migration with `op.add_column` / `op.create_index` / `op.create_table` / one
+   `ALTER TABLE ... ADD COLUMN`, extending the single head -> exit 0;
+2. anything else in `upgrade()` (a helper, `drop_*`, `alter_column`, `get_bind`, `batch_alter_table`,
+   a non-literal SQL argument, `op.execute` with anything but ONE `CREATE [UNIQUE] INDEX`,
+   `ALTER TABLE ... ADD COLUMN` (one action) or `COMMENT ON`, so no raw `INSERT`, `CREATE TABLE`,
+   `CREATE SEQUENCE`; SQL with `SET`, `DO`, `COPY`, `GRANT`, `pg_*`, `lo_*`, `INHERITS`,
+   `PARTITION`, `ROW LEVEL`, `AS`, `current_user` ..., a backslash, an `E'..'` string, `||`, an
+   unbalanced quote, or a call of a function outside the small allow-list in `CALL_OK`;
+   `postgresql_inherits` / `_partition_by` / `_not_valid`, `prefixes`, `listeners`, `info`,
+   `sa.Computed`, a callable `default=`, a `depends_on` other than `None`) -> exit 1;
+3. a `# coding:` cookie other than utf-8, a file over 200 KB, a repeated revision, a
+   `down_revision` that is not the base head -> exit 1;
+4. line `M migrations/versions/existing.py`, `D` or `T` -> exit 1;
+5. `M docs/API.md`, `docs/LEGACY-API.md`, `pyproject.toml`, `uv.lock`, any path under `.github/`,
+   `deploy/`, `app/db/`, `Dockerfile*`, `app/core/config/__init__.py`, `app/core/config.abi3.so`,
+   `app/__init__.abi3.so`, `app/core/__init__.cpython-313-x86_64-linux-gnu.so`, any `*.so`,
+   `*.pyd`, `*.pyc`, `*.pth`, `*.dll`, `*.dylib` -> exit 1; `M docs/ARCHITECTURE.md` -> exit 0.
+6. a migration whose file does not parse or is nested thousands of levels deep -> exit 1 (a
+   reason, not a crash).
 
 ### 3. Backups and restore
 
@@ -604,6 +885,8 @@ MAST_LEFT 96.7 %, MAST_RIGHT 98.2 %, MAHLI 99.5 %, MARDI 84.5 %). Check
 | Backup is stale | `systemctl status mars-backup.service`, `journalctl -u mars-backup -n 50`, `tail backups/backup.log` | run `backup.sh` by hand after fixing the cause |
 | Wrong client IPs (everyone limited together) | app access log | fix `FORWARDED_ALLOW_IPS` to the peer address seen there |
 | App log: `permission denied for ...` | `docker compose logs --tail 100 app` | the restricted role lacks a grant: run `update.sh --skip-pull` (re-applies `db-roles.sql`); if it persists, the new code needs owner rights: a code or `db-roles.sql` change, not the owner password |
+| Deploy job red: `RESULT FAILED` / `RESULT ROLLED BACK` | `ls -t /srv/mars/deploy-logs/`, then `less` the newest `deploy-*.log` (full output; the public job log has only step names) | step 5 `migrations`: NOT rolled back, the database may be partly migrated; read the log, fix forward or restore the `preupdate-*` backup with the owner's decision (section 2a). `another deployment or update is running`: wait, or `ls -l /srv/mars/.deploy.lock` and `pgrep -af 'deploy-entry|update.sh'` |
+| Deploy `RESULT FAILED refused: a migration container is still running or left over`, or `... the migration container did not stop` (Telegram names `mars-migrate`) | `docker ps -a --filter name=^mars-migrate$` (State, Created), `docker logs --tail 100 mars-migrate`, `pgrep -af 'deploy-entry\|update.sh'` | The one-off Alembic container `mars-migrate` is alive or left over from a killed or timed-out deploy. The deploy refuses on purpose (a second `alembic upgrade` in parallel could corrupt the schema); nothing was changed and no `failed-sha` was written. Safe to remove by hand (`docker rm -f mars-migrate`) only when no deploy or update is running (`pgrep` shows nothing; the lock is free: `flock -n /srv/mars/.deploy.lock true`) and the logs show it finished, failed or hangs with no database activity (`docker compose -p mars exec db psql -U mars -d mars -c "select pid,state,query from pg_stat_activity where datname='mars' and pid<>pg_backend_pid()"`). If it still runs a migration, wait for it. Then check the schema before re-running: `docker compose -p mars run --rm --no-deps migrate alembic current` shows the revision (compare with the head of the commit); a partly applied migration (for example an INVALID index left by `CREATE INDEX CONCURRENTLY`) is handled as a failed step 5 above, with the owner's decision. Re-run Deploy only when `alembic current` is a known revision and nothing runs |
 
 ## Laptop + Tailscale Funnel
 
