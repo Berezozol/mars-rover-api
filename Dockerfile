@@ -13,7 +13,7 @@
 # tag and digest together:
 #   docker buildx imagetools inspect python:3.13.18-slim-trixie   # line "Digest: sha256:..."
 # The python image appears in two FROM lines (builder, runtime): change both.
-FROM ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 # ---------------------------------------------------------------------------
 # Frontend: build the Sol Index UI into /frontend/dist (Node stays in this stage only)
