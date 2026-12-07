@@ -223,18 +223,18 @@
 - [x] Admin-ручки скрыты из публичной схемы (`/openapi.json`, `/docs`, `/redoc`) — `09badeb`, на проде 2026-11-26, живая схема проверена на обоих хостах
 - [x] Лимит IPv6: счётчик `/64` плюс общий бюджет сети `/48` (`RATE_LIMIT_IPV6_SITE_FACTOR`, 8); неверные токены и ключи, письма и тяжёлые поиски — по `/48`; нераспознанный адрес — общий ключ; память счётчиков ≈ 1,1 ГБ в худшем случае — `09badeb`, контракт в `API.md`; под нагрузкой по IPv6 на проде не проверялось
 - [x] Роль `security-reviewer` переписана: контекст VPS, первым пунктом публичная поверхность по факту, внешняя проверка прода с «ок» владельца
-- [ ] Общий потолок одновременных запросов на сервер (`uvicorn --limit-concurrency` или семафор в прослойке лимита): перебор сетей `/48` и ботнет упираются только в пул БД (`devops` / `backend-dev`)
-- [ ] Ограничение соединений и частоты на IP на 443 (nftables или `caddy-ratelimit`), лимит для путей вне API и `/health`; объёмный DDoS — CDN перед VPS, решение владельца (`devops`)
-- [ ] CSP для `solindex.net` (сначала `Report-Only`), `/docs` и `/redoc` грузят скрипты с CDN на origin сайта — закрыть на хосте сайта или отдавать ассеты самим (`devops`, `frontend-dev`)
-- [ ] Проверка «в `/openapi.json` нет `admin` и `X-Admin-Token`» в `deploy/smoke.py` после выкладки (`devops`)
-- [ ] `deploy/`: `RATE_LIMIT_IPV6_SITE_FACTOR` и комментарии про `/48` в `deploy/*/.env.example`; вступление `deploy/README.md` (продакшен — VPS, не ноутбук); `FORWARDED_ALLOW_IPS` в README против `compose.yml`; комментарий «only GET/HEAD» в `Caddyfile` (`devops`)
-- [ ] Caddy отвечает `200` с `Server: Caddy` на чужой `Host` — `strict_sni_host` или блок `abort` (`devops`)
-- [ ] Адреса картинок и ссылок из фидов: принимать только `https` и хосты NASA при загрузке и перед редиректом `/image` (`backend-dev`)
-- [ ] Образы Docker закрепить по digest (`Dockerfile`; `CADDY_IMAGE`, `POSTGRES_IMAGE` на сервере); `persist-credentials: false` у `actions/checkout` (`devops`)
+- [x] Общий потолок одновременных запросов на сервер (`uvicorn --limit-concurrency` или семафор в прослойке лимита): перебор сетей `/48` и ботнет упираются только в пул БД (`devops` / `backend-dev`) — `UVICORN_LIMIT_CONCURRENCY=384` (`ed18ce2`), на проде проверено 2026-12-07
+- [x] Ограничение соединений и частоты на IP на 443 (nftables или `caddy-ratelimit`), лимит для путей вне API и `/health`; объёмный DDoS — CDN перед VPS, решение владельца (`devops`) — nftables `deploy/vps/limits.sh` (`ed18ce2`), страницы сайта — `RATE_LIMIT_PAGE_CONCURRENT`; CDN не ставился (решение владельца не принималось)
+- [x] CSP для `solindex.net` (сначала `Report-Only`), `/docs` и `/redoc` грузят скрипты с CDN на origin сайта — закрыть на хосте сайта или отдавать ассеты самим (`devops`, `frontend-dev`) — `frame-ancestors` и `Report-Only` на сайте, `/docs` и `/redoc` хоста сайта перенаправлены на API (`ed18ce2`); переход с `Report-Only` на обязательную политику не сделан
+- [x] Проверка «в `/openapi.json` нет `admin` и `X-Admin-Token`» в `deploy/smoke.py` после выкладки (`devops`) — `ed18ce2`
+- [x] `deploy/`: `RATE_LIMIT_IPV6_SITE_FACTOR` и комментарии про `/48` в `deploy/*/.env.example`; вступление `deploy/README.md` (продакшен — VPS, не ноутбук); `FORWARDED_ALLOW_IPS` в README против `compose.yml`; комментарий «only GET/HEAD» в `Caddyfile` (`devops`) — `ed18ce2`
+- [x] Caddy отвечает `200` с `Server: Caddy` на чужой `Host` — `strict_sni_host` или блок `abort` (`devops`) — `strict_sni_host` и сайты-ловушки с `abort` (`ed18ce2`)
+- [x] Адреса картинок и ссылок из фидов: принимать только `https` и хосты NASA при загрузке и перед редиректом `/image` (`backend-dev`) — `b2b963b`
+- [x] Образы Docker закрепить по digest (`Dockerfile`; `CADDY_IMAGE`, `POSTGRES_IMAGE` на сервере); `persist-credentials: false` у `actions/checkout` (`devops`) — `cd18071`, `persist-credentials: false` во всех трёх `checkout` в `ci.yml`
 - [ ] Резерв на ноутбуке: `ADMIN_TOKEN` пустой, Funnel выключен; ключ пользователя `deploy` — с паролем или аппаратный (`devops`, владелец)
 - [ ] До включения 20B: отдельная суточная квота писем на сеть или proof-of-work (см. этап 20)
 - [ ] `pip-audit` и `npm audit` — с «ок» владельца (ходят в сеть)
-- [ ] Тест `test_migration_0018_roundtrip_…_ac24` упал один раз в полном параллельном прогоне, отдельно проходит — разобрать (`debugger`)
+- [x] Тест `test_migration_0018_roundtrip_…_ac24` упал один раз в полном параллельном прогоне, отдельно проходит — разобрать (`debugger`) — строки погоды и RAD изолированы в тестах миграций, `544c283`
 - [ ] `CLAUDE.md`: строка «`git commit` и `git push` всегда спрашивают разрешение» расходится с `.claude/settings.json` (`ab6a354`)
 
 ## Отложено до шлифовки
