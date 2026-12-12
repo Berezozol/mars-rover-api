@@ -144,6 +144,10 @@ services:
       # Read-only, same path as in Caddy, so the relative link www/current resolves the same way.
       # The files are world-readable (mars_stage_frontend: go+rX), the app runs as uid 10001.
       - ./www:/srv/www:ro
+      # Static basemap tiles under /tiles/ (v{N}/ directories and {rover}.json descriptions),
+      # filled by publish-tiles.sh; a plain directory, so a new version needs no Caddy restart.
+      # Created by update.sh (mkdir -p, as deploy) before the stack starts; by hand: mkdir -p /srv/mars/tiles.
+      - ./tiles:/srv/tiles:ro
     # The image is not written to at runtime: the only writable places are the cache volume
     # and /tmp. If something in a new release needs another path, the app fails with
     # "Read-only file system" in the log: add the path here (or drop read_only).

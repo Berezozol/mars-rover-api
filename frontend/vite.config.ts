@@ -1,4 +1,6 @@
 /// <reference types="vitest/config" />
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import preact from "@preact/preset-vite";
 import { defineConfig, type Plugin } from "vite";
 import { routesJson } from "./src/routeTable";
@@ -14,11 +16,42 @@ const routesFile = (): Plugin => ({
   },
 });
 
+// Dev only: serves /tiles/* from the locally built basemap when it exists (else 404).
+const tilesDir = resolve(__dirname, "../data/basemap/out/tiles");
+const devTiles = (): Plugin => ({
+  name: "sol-index-dev-tiles",
+  apply: "serve",
+  configureServer(server) {
+    server.middlewares.use("/tiles", (req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      let rel: string;
+      try {
+        rel = decodeURIComponent((req.url ?? "").split("?")[0]!).replace(/^\/+/, "");
+      } catch {
+        res.statusCode = 400;
+        return res.end();
+      }
+      const file = resolve(tilesDir, rel);
+      if (!rel || (!file.startsWith(tilesDir + "\\") && !file.startsWith(tilesDir + "/"))) {
+        res.statusCode = 404;
+        return res.end();
+      }
+      if (!existsSync(file) || !statSync(file).isFile()) {
+        res.statusCode = 404;
+        return res.end();
+      }
+      res.setHeader("Content-Type", file.endsWith(".json") ? "application/json" : "image/webp");
+      res.setHeader("Cache-Control", "no-cache");
+      createReadStream(file).pipe(res);
+    });
+  },
+});
+
 const https = backend.startsWith("https://");
 
 export default defineConfig({
   base: "/",
-  plugins: [preact(), routesFile()],
+  plugins: [preact(), routesFile(), devTiles()],
   server: {
     proxy: Object.fromEntries(
       ["/api", "/health", "/docs", "/openapi.json", "/developers"].map((p) => [

@@ -10,6 +10,8 @@
 # Test an alert: HOSTCHECK_TEST=1 host-check.sh   (reports a fake problem, then clears it)
 #   or lower a threshold for one run: DISK_WARN_PCT=1 host-check.sh
 # Thresholds (environment): DISK_WARN_PCT (85), MEM_AVAIL_MIN_PCT (10),
+#   TILES_MAX_MB (1024, size of /srv/mars/tiles: basemap versions, README "Basemap tiles"),
+#   (also: any file in /srv/mars/incoming older than 24 h raises an alert),
 #   BACKUP_MAX_AGE_HOURS (192 = 8 days), BACKUP_PULL_MAX_AGE_HOURS (216 = 9 days), PUBLIC_HOST (api.solindex.net).
 set -uo pipefail
 
@@ -19,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DISK_WARN_PCT="${DISK_WARN_PCT:-85}"
 MEM_AVAIL_MIN_PCT="${MEM_AVAIL_MIN_PCT:-10}"
+TILES_MAX_MB="${TILES_MAX_MB:-1024}"  # two versions of two rovers are ~400 MB each at most
 BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-192}"  # 8 days: backups are weekly
 BACKUP_PULL_MAX_AGE_HOURS="${BACKUP_PULL_MAX_AGE_HOURS:-216}"  # 9 days
 PUBLIC_HOST="${PUBLIC_HOST:-api.solindex.net}"
@@ -34,6 +37,24 @@ add() { problems+=("$1"); }
 used_pct="$(df --output=pcent / | tail -n 1 | tr -dc '0-9')"
 if [[ -n "$used_pct" ]] && (( used_pct >= DISK_WARN_PCT )); then
   add "disk / is ${used_pct}% full (limit ${DISK_WARN_PCT}%)"
+fi
+
+# Basemap tiles share the root filesystem: a forgotten old version (publish-tiles.sh --prune)
+# would eat the disk quietly.
+if [[ -d "$MARS_DIR/tiles" ]]; then
+  tiles_mb="$(du -sm "$MARS_DIR/tiles" 2>/dev/null | cut -f1)"
+  if [[ -n "$tiles_mb" ]] && (( tiles_mb > TILES_MAX_MB )); then
+    add "tiles: ${tiles_mb} MB in $MARS_DIR/tiles (limit ${TILES_MAX_MB} MB): prune old versions"
+  fi
+fi
+# Uploaded archives are deleted by publish-tiles.sh after success; one left for over a day
+# (failed or forgotten publish) holds up to hundreds of MB.
+if [[ -d "$MARS_DIR/incoming" ]]; then
+  stale="$(find "$MARS_DIR/incoming" -maxdepth 1 -type f -mmin +1440 2>/dev/null | head -n 1)"
+  if [[ -n "$stale" ]]; then
+    incoming_mb="$(du -sm "$MARS_DIR/incoming" 2>/dev/null | cut -f1)"
+    add "incoming: ${incoming_mb} MB in $MARS_DIR/incoming, older than a day (e.g. ${stale##*/}): publish or delete"
+  fi
 fi
 
 # Memory: MemAvailable counts reclaimable page cache.

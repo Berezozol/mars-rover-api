@@ -473,3 +473,21 @@ PDS-данные открыты (общественное достояние NAS
 - `site`/`drive`: Curiosity 397 402 (50%), Perseverance, Opportunity, Spirit 100%, Ingenuity null. Различных пар: 45 074 / 1 239 / 11 163 / 6 400.
 - Perseverance: `date_taken_mars` в dev-базе 0 строк (история загружена до правки адаптера); Ingenuity 14 553 (100%).
 - `rover_waypoints` в dev-базе пуста (0 строк); близость измерена на синтетике, см. `docs/reports/stage-18b-fields.md`.
+
+## Подложки HiRISE для карты маршрута (2026-12-12; `docs/reports/2026-12-12-basemap-build.md`)
+
+Проверено полной загрузкой и сборкой (запуск 2). Внешних запросов — 10 (5 HEAD + 5 GET с Range, один поток, общий UA без личных данных), хосты `asc-pds-services.s3.us-west-2.amazonaws.com` и `planetarymaps.usgs.gov` (302 на тот же S3). Защиты (Cloudflare, капча) на данных не встречено. Подробности и контрольные суммы — `data/basemap/src/SHA256SUMS`, журнал `data/basemap/src/requests.log` (каталог вне git).
+
+| Источник | Файл | Размер | Растр | Охват lon / lat (°, сфера R=3 396 190 м) |
+|---|---|---|---|---|
+| Gale, цветной COG (Parker, Calef III) | `.../mosaic/Mars/MSL/MSL_Gale_HiRISE-LRGB_78quads_sharp_cog.tif` | 1 030 625 379 Б | 36 000×76 000, 3 канала JPEG q85 YCbCr, плитки 512, 8 обзоров, 0,25 м, маска на весь набор | 137.3267…137.4786 / −4.8756…−4.5551 |
+| Jezero TRN `soc_006` (USGS, Fergason et al. 2020) | `planetarymaps.usgs.gov/mosaic/mars2020_trn/HiRISE/JEZ_hirise_soc_006_orthoMosaic_25cm_Eqc_latTs0_lon0_first.tif` (302 на S3) | 7 358 523 457 Б | 85 600×85 952, 1 канал, без сжатия, блок = строка, обзоров нет, nodata 0, 0,25 м | 77.2229…77.5840 / 18.3068…18.6693 |
+| Jezero MSR v003 (USGS, Bland et al. 2024) | zip `.../mosaic/Mars/MSR_TRN_HiRISE_soc_003_USGS_release_aug2024/..._mosaics.zip` | 5 468 062 403 Б; ортомозаика внутри 4 674 976 833 Б | `MSR_hirise_soc_003_Orthomosaic_0.25m_Eqc_latTs0_lon0_First_NoBlend.tif`, 76 576×107 264, 1 канал, блок 256, nodata 0, 0,25 м | 77.0578…77.3808 / 18.1357…18.5881 |
+
+- Проекция всех трёх: equirectangular, lat_ts=0, lon_0=0, сфера R=3 396 190 м (Gale — подтверждено `gdalinfo`: `+proj=eqc +lat_ts=0 +R=3396190`). Градусы получаются как `X / (R·π/180)`, **1° = 59 274,7 м**, а не 59 277,4, как в разведке; расхождение 0,005 %, на подложку не влияет (позиционирование в градусах), но охват Gale по долготе из разведки (137.31…137.47) был занижен на запад: фактически 137.3267…137.4786.
+- Охват TRN нерегулярен: на маршруте Perseverance TRN покрывает вершины 0…31 599 из 36 661 (lon ≥ 77.253), последние ~5 000 вершин (lon 77.2168…77.253, ~6,4 км) — только MSR; MSR покрывает весь маршрут по долготе западнее 77.30. Пересечение с TRN даёт nodata-дыры вдоль западного края TRN.
+- TRN/MSR: пиксельные сетки совпадают (начала целые, шаг 0,25 м). Фазовая корреляция участков 300 м в зоне перекрытия: сдвиг 1,1–2,9 м (peak 0,23–0,51), радиометрия различается (средняя яркость 79–162 против 102–148 на одних и тех же участках).
+- Лицензия: в README MSR только цитирование и оговорка «использование названий не означает одобрения правительством США»; текста лицензии нет ни у одного файла. У USGS-страниц (разведка) Access «None»/public domain, Use «Please cite authors». Жёстких ограничений на производные тайлы не найдено `[формально не проверено]`.
+- Подпись (`credit` в `tiles/{rover}.json`): Curiosity — «Basemap: HiRISE orthomosaic, NASA/JPL-Caltech/University of Arizona; mosaic by T. Parker and F. J. Calef III (JPL), USGS Astrogeology Science Center.»; Perseverance — «Basemap: HiRISE orthomosaics, NASA/JPL-Caltech/University of Arizona; USGS Astrogeology Science Center (Fergason et al. 2020; Bland et al. 2024).» Формулировки владельцем приняты (спецификация, решение 7).
+- Свежесть: TRN — снимки до посадки (июль 2020), следов Perseverance на нём нет; Gale — после посадки, посадочные следы видны. Подложка — разовая сборка, обновление вручную (спецификация 6.6).
+- Схема, формат описания и сборка — `docs/proposals/route-map-basemap.md`, скрипты `scripts/basemap_*.py`.

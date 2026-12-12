@@ -90,6 +90,9 @@ cp "$SCRIPT_DIR/compose.yml" "$MARS_DIR/compose.yml"
 cp "$SCRIPT_DIR/db-roles.sql" "$MARS_DIR/db-roles.sql"
 cp "$SCRIPT_DIR/Caddyfile" "$MARS_DIR/Caddyfile"
 chmod 644 "$MARS_DIR/Caddyfile"
+# Basemap tiles directory (compose.yml mounts it into Caddy): created here, as deploy, so that
+# Docker does not create it as root; publish-tiles.sh fills it.
+mkdir -p "${TILES_DIR:-$MARS_DIR/tiles}"
 # Interpolation needs APP_TAG: validate with the new tag, without touching .env yet.
 mars_compose config -q
 echo "compose.yml valid; Caddyfile changed: $caddy_changed"

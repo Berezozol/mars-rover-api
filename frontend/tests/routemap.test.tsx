@@ -91,7 +91,10 @@ describe("Route map page", () => {
     // the latest stop is the card `Latest position` now, not a tile of the summary (first-screen AC-5)
     expect(summary.textContent).not.toContain("Latest stop");
     // the route and the stops come from the API only: no map tiles or other hosts
-    for (const c of m.calls) expect(c.pathname.startsWith("/api/v2/")).toBe(true);
+    // (the basemap description and tiles come from our own /tiles/; see basemap-layer.test.tsx)
+    for (const c of m.calls) {
+      expect(c.pathname.startsWith("/api/v2/") || c.pathname.startsWith("/tiles/")).toBe(true);
+    }
     expect(m.calls.filter((c) => c.pathname.endsWith("/traverse"))).toHaveLength(1);
     // all stops are reachable as a table (the non-graphic alternative)
     const table = screen.getByRole("table");

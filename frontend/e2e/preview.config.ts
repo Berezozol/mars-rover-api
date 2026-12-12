@@ -20,10 +20,11 @@ export default defineConfig({
     "map-polish.spec.ts",
     "map-p2.spec.ts",
     "owner-decisions.spec.ts",
+    "basemap.spec.ts",
   ],
   use: { ...base.use, baseURL: "http://127.0.0.1:4173" },
   webServer: {
-    command: "npm run preview -- --port 4173 --strictPort",
+    command: "npm run preview -- --port 4173 --strictPort --host 127.0.0.1",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: true,
     cwd: "..",

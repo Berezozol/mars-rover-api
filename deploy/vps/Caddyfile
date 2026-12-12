@@ -190,6 +190,53 @@ solindex.net, api.solindex.net {
 		redir https://api.solindex.net{uri} 302
 	}
 
+	# Basemap tiles under the route map (docs/proposals/route-map-basemap.md, 6.4): static files
+	# from /srv/tiles (compose.yml: ./tiles), never the app and never index.html. Only two URL
+	# shapes exist (a whitelist, so SHA256SUMS, dot files and directories are not reachable):
+	#  - /tiles/v{N}/{rover}/{z}/{x}/{y}.webp: immutable for a year, NOT compressed (WebP);
+	#  - /tiles/{rover}.json: layer description, no-cache + ETag (revalidated), zstd/gzip.
+	# Anything else under /tiles/ (listings, `..` in any encoding, other files) and a missing file
+	# is Caddy's own 404; other methods than GET/HEAD get 405. file_server has no `browse`.
+	# The Cache-Control headers are set only when the file exists (the `file` matcher), so a 404
+	# is never cached as immutable.
+	@tiles path /tiles /tiles/*
+	handle @tiles {
+		root * /srv
+
+		@tiles_method not method GET HEAD
+		handle @tiles_method {
+			header Allow "GET, HEAD"
+			respond "Method Not Allowed" 405
+		}
+
+		@tile_file {
+			path_regexp ^/tiles/v[0-9]+/[a-z]+/[0-9]+/[0-9]+/[0-9]+\.webp$
+			file {
+				try_files {path}
+			}
+		}
+		handle @tile_file {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		@desc_file {
+			path_regexp ^/tiles/[a-z]+\.json$
+			file {
+				try_files {path}
+			}
+		}
+		handle @desc_file {
+			header Cache-Control "no-cache"
+			encode zstd gzip
+			file_server
+		}
+
+		handle {
+			respond "Not Found" 404
+		}
+	}
+
 	handle {
 		# Request bodies are small JSON documents: POST/DELETE exist only on /api/v2/keys*
 		# and /api/v2/account* (API keys, e-mail confirmation); everything else is
@@ -298,7 +345,7 @@ solindex.net, api.solindex.net {
 	# policy the application sets itself, it sets none today).
 	#
 	# 1. JSON, XML, text of the API: nothing may load or run (policy for non-documents).
-	@csp_api path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt
+	@csp_api path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt /tiles /tiles/*
 	header @csp_api ?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
 
 	# 2. Swagger UI (/docs, API host only, see @site_docs): FastAPI's page loads scripts and
@@ -324,7 +371,7 @@ solindex.net, api.solindex.net {
 	#    pds-imaging.jpl.nasa.gov, planetarydata.jpl.nasa.gov; /image redirects there);
 	#  - connect: the API on the same origin, the NASA glTF models, Google's decoder files.
 	@csp_web {
-		not path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt /docs /docs/* /redoc /redoc/*
+		not path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt /tiles /tiles/* /docs /docs/* /redoc /redoc/*
 	}
 	import web_csp @csp_web
 

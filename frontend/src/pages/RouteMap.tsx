@@ -2,11 +2,13 @@ import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api/client";
 import type { LocationResponse, Rover, Sample, Traverse, Waypoint } from "../api/types";
+import { BasemapLayer } from "../components/BasemapLayer";
 import { NearView } from "../components/NearView";
 import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
 import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
+import { chooseLevel, loadBasemap, type Basemap } from "../lib/basemap";
 import { fmt } from "../lib/format";
 import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import {
@@ -51,6 +53,15 @@ import { Link, navigate, qs, useLocation, useQuery, useRestoreScroll } from "../
 import { ApiHint } from "../components/ApiHint";
 
 const LIST_PAGE = 8;
+const BASEMAP_KEY = "solindex.map.basemap";
+
+function readBasemapOn(): boolean {
+  try {
+    return window.localStorage.getItem(BASEMAP_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 const intParam = (v: string | null): number | null =>
   v !== null && /^\d+$/.test(v) ? Number(v) : null;
@@ -356,6 +367,31 @@ function RouteMapView({
   const hasSamples = samples !== null && samples.length > 0;
   const samplesAt = (w: Waypoint): Sample[] =>
     showSamples ? (groupAt.get(stopKey(w.sol, w.site, w.drive))?.items ?? []) : [];
+
+  // Orbital basemap: loaded after the route is on screen; any failure leaves the plain map.
+  const [basemap, setBasemap] = useState<Basemap | null>(null);
+  const [basemapOn, setBasemapOn] = useState(readBasemapOn);
+  const [brokenTiles, setBrokenTiles] = useState<ReadonlySet<string>>(() => new Set());
+  const [creditOpen, setCreditOpen] = useState(false);
+  useEffect(() => {
+    const ctl = new AbortController();
+    loadBasemap(rover.id, ctl.signal).then((m) => {
+      if (!ctl.signal.aborted) setBasemap(m);
+    });
+    return () => ctl.abort();
+  }, [rover.id]);
+  const onBasemapToggle = (on: boolean) => {
+    setBasemapOn(on);
+    try {
+      if (on) window.localStorage.removeItem(BASEMAP_KEY);
+      else window.localStorage.setItem(BASEMAP_KEY, "off");
+    } catch {
+      // storage unavailable: the choice lasts for this visit only
+    }
+  };
+  const onBrokenTile = (href: string) =>
+    setBrokenTiles((s) => (s.has(href) ? s : new Set(s).add(href)));
+  const showBasemap = basemap !== null && basemapOn;
 
   useRestoreScroll(true);
   const askedSol = intParam(q.get("sol"));
@@ -819,10 +855,13 @@ function RouteMapView({
             >
               <svg
                 ref={svgRef}
-                class={dragging ? "dragging" : undefined}
+                class={
+                  `${dragging ? "dragging" : ""}${showBasemap ? " has-basemap" : ""}`.trim() ||
+                  undefined
+                }
                 viewBox={`0 0 ${W} ${H}`}
                 role="img"
-                aria-label={`${rover.name} route with ${stops.length} stops on a latitude and longitude grid`}
+                aria-label={`${rover.name} route with ${stops.length} stops on a latitude and longitude grid${showBasemap ? " on orbital imagery" : ""}`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -830,6 +869,20 @@ function RouteMapView({
                   if (!drag.current) setHover(null);
                 }}
               >
+                {showBasemap && (
+                  <BasemapLayer
+                    basemap={basemap}
+                    z={chooseLevel(
+                      basemap,
+                      view.ppu,
+                      typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+                    )}
+                    view={view}
+                    kx={kx}
+                    broken={brokenTiles}
+                    onBroken={onBrokenTile}
+                  />
+                )}
                 {grid.map((g) => (
                   <g key={g.key}>
                     <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
@@ -838,8 +891,10 @@ function RouteMapView({
                     </text>
                   </g>
                 ))}
+                {showBasemap && <path class="route-halo" d={baseD} />}
                 <path class="route-base" d={baseD} />
                 {hiD && <path class="route-hi" d={hiD} />}
+                {showBasemap && <path class="route-halo route-halo-dots" d={dotsBaseD + dotsHiD} />}
                 <path class="stops-base" d={dotsBaseD} />
                 {dotsHiD && <path class="stops-hi" d={dotsHiD} />}
                 {hasSamples && showSamples && (
@@ -908,6 +963,17 @@ function RouteMapView({
                   </text>
                 </g>
               </svg>
+              {showBasemap && (
+                <button
+                  type="button"
+                  class={`basemap-credit${creditOpen ? " open" : ""}`}
+                  data-testid="basemap-credit"
+                  aria-expanded={creditOpen}
+                  onClick={() => setCreditOpen((o) => !o)}
+                >
+                  {basemap.credit}
+                </button>
+              )}
               {shownStop && tipPos && (
                 <div
                   class="mp-tip"
@@ -962,6 +1028,17 @@ function RouteMapView({
               </div>
             )}
             <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
+              {basemap && (
+                <label class="tgl">
+                  <input
+                    type="checkbox"
+                    data-testid="basemap-toggle"
+                    checked={basemapOn}
+                    onChange={(e) => onBasemapToggle(e.currentTarget.checked)}
+                  />{" "}
+                  Basemap
+                </label>
+              )}
               {hasSamples && (
                 <label class="tgl">
                   <input
@@ -1017,7 +1094,10 @@ function RouteMapView({
                   .
                 </span>
               )}
-              <span>Plain background: no imagery. Drag to pan, Ctrl + wheel to zoom.</span>
+              <span>
+                {showBasemap ? "Background: orbital imagery." : "Plain background: no imagery."}{" "}
+                Drag to pan, Ctrl + wheel to zoom.
+              </span>
               <span>Positions: JPL MMGIS map layers.</span>
             </div>
           </section>

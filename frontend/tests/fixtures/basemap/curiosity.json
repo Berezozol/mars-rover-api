@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "rover": "curiosity",
+  "base": "v1/curiosity",
+  "built": "2026-12-20",
+  "tile_px": 512,
+  "ext": "webp",
+  "lat_ref": -4.71,
+  "origin": {
+    "lon": 137.29,
+    "lat": -4.54
+  },
+  "coverage": {
+    "min_lon": 137.29,
+    "max_lon": 137.2987,
+    "min_lat": -4.5487,
+    "max_lat": -4.54
+  },
+  "levels": [
+    {
+      "z": 5,
+      "m_per_px": 2.0,
+      "dlat": 3.373967144e-05,
+      "dlon": 3.385399399e-05,
+      "rows": {
+        "0": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "z": 7,
+      "m_per_px": 0.5,
+      "dlat": 8.434917861e-06,
+      "dlon": 8.463498497e-06,
+      "rows": {
+        "0": [
+          [
+            0,
+            1
+          ]
+        ],
+        "1": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  ],
+  "credit": "Basemap: HiRISE orthomosaic, NASA/JPL-Caltech/University of Arizona; mosaic by T. Parker and F. J. Calef III (JPL), USGS Astrogeology Science Center."
+}

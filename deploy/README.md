@@ -571,6 +571,72 @@ header `X-Admin-Token` reaches the app directly (port 8000 busy locally: use
   for the message, `docker compose up -d app`.
 - Logs: `docker compose logs --tail 200 app|db|caddy` (Caddy: JSON, one line per request).
 
+### Basemap tiles (route map)
+
+The orbital basemap under the route map is static files: `/tiles/v<N>/<rover>/<z>/<x>/<y>.webp`
+(immutable, cached for a year, not compressed) and the layer descriptions `/tiles/<rover>.json`
+(`no-cache` + `ETag`, zstd/gzip). Caddy serves them from `/srv/mars/tiles` (compose.yml mounts
+`./tiles` read-only at `/srv/tiles`); the app never sees `/tiles/`. They are not in git and not in
+the image: the archive `tiles-v<N>.tar` is built on the owner's machine
+(`data/basemap/out/tiles-v<N>.tar`) and published by `deploy/vps/publish-tiles.sh`. Only two URL
+shapes are served (the `@tiles` block of the Caddyfile); everything else under `/tiles/`
+(listings, `SHA256SUMS`, `..`) is Caddy's own 404, other methods get 405.
+
+**Order against `update.sh`.** `compose.yml` (the `./tiles` mount) and the `Caddyfile` (`@tiles`)
+reach the server only through `update.sh`, which also creates `/srv/mars/tiles`. So the release
+that contains this change goes first (`/release`, which recreates the Caddy container: a few
+seconds without HTTPS), then the tiles are published. Publishing before it works too (the files
+land in `/srv/mars/tiles`), but nothing serves them until the release. Later versions need no
+release: copy, publish.
+
+**Publishing a version** (from Windows, PowerShell; the archive is not secret but large, up to
+~200 MB per rover):
+
+```
+C:\Windows\System32\OpenSSH\scp.exe data\basemap\out\tiles-v1.tar deploy@api.solindex.net:/srv/mars/incoming/
+C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v1"
+```
+
+(`/srv/mars/incoming` is created by the script; if `scp` complains the directory is missing, run
+`ssh ... "mkdir -p /srv/mars/incoming"` once. The repository clone must be up to date: the first
+time, after the release above.) The script unpacks to a staging directory, checks `SHA256SUMS`
+before anything is switched. It refuses, with the site unchanged: archive entries that are not
+plain files or directories (symlinks, hard links, FIFOs, devices), free space below 2 x archive
+size + 1 GB (`TILES_RESERVE_MB`), a bad sum or an unlisted file, and any description that does not
+fit (`base` must be `v1/<rover>`, `rover` the file name, every rover in `v1/` needs its
+`<rover>.json`; all are checked before `v1/` moves, so rovers never end up on different versions).
+Then it moves `v1/` into place, replaces `/srv/mars/tiles/<rover>.json` by rename (atomic), keeps
+the descriptions inside `v1/.manifests/` (replaced as a whole on every run with an archive), and
+does not touch Caddy. A repeated run changes nothing. A version is immutable: if `v1/` exists with
+different sums the script refuses; build a new version number. It takes the same lock as
+`update.sh` and refuses while an update runs. On success it deletes the archive from
+`/srv/mars/incoming/`; `host-check.sh` alerts on a file left there for more than a day.
+
+**Rollback** to the previous version: run the script for the older version WITHOUT its archive
+(the directory and the saved descriptions are still there while the version is not pruned):
+
+```
+ssh deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v1"
+```
+
+Browsers hold the old descriptions only until they revalidate (`no-cache`), and tiles of both
+versions live at different URLs, so nothing is stale.
+
+**Cleanup.** `publish-tiles.sh v2 --prune` removes every version except the published one and
+the one(s) the descriptions pointed to before (current + previous). `host-check.sh` raises an
+alert when `/srv/mars/tiles` exceeds `TILES_MAX_MB` (1024).
+
+**Checks** (from outside; `<z>/<x>/<y>` of an existing tile from `v1/SHA256SUMS`): tile `200`,
+`content-type: image/webp`, `cache-control: public, max-age=31536000, immutable`, no
+`content-encoding`; `curl -sI -H 'Accept-Encoding: gzip' https://api.solindex.net/tiles/curiosity.json`
+`200`, `application/json`, `cache-control: no-cache`, `etag`, `content-encoding` (for bodies over
+512 bytes); `/tiles/`, `/tiles/v1/`, a missing tile `404` with `content-type: text/plain` (not
+`text/html`); `curl --path-as-is -s -o /dev/null -w '%{http_code}\n' 'https://api.solindex.net/tiles/%2e%2e/'`
+does not serve a file from `/srv/tiles` (Caddy normalises the path and the app answers, so the code may
+be `200` with the index page: check that the response has no `content-type: image/webp` and is not
+tiles JSON); `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://api.solindex.net/tiles/curiosity.json` `405`; every `/tiles/*`
+answer carries `content-security-policy: default-src 'none'; frame-ancestors 'none'`.
+
 ### 6. Checks after a rollout
 
 Run once after the first install (the "rehearsal") and after any Caddyfile or compose change.

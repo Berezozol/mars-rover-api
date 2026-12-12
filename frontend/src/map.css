@@ -510,3 +510,69 @@ input[aria-invalid="true"] {
   padding: var(--s2) var(--s3);
   border-top: 1px solid var(--border);
 }
+
+/* ---------- Orbital basemap ---------- */
+.basemap image {
+  pointer-events: none;
+}
+/* Outline under the route and stop dots so they read on any imagery (dark in light theme, light in dark). */
+.route-halo {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.75;
+}
+.route-halo-dots {
+  stroke-width: 8;
+}
+.has-basemap .g-line {
+  stroke: rgb(255 255 255 / 0.35);
+}
+.has-basemap .g-label,
+.has-basemap .scale-text {
+  paint-order: stroke;
+  stroke: var(--map-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+/* Dark theme: the imagery is not inverted, only dimmed by at most 15%. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .basemap {
+    opacity: 0.86;
+  }
+}
+:root[data-theme="dark"] .basemap {
+  opacity: 0.86;
+}
+.basemap-credit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  max-width: min(70%, 520px);
+  margin: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-top-left-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  /* Short credit on a narrow screen: one line, the full text opens on tap. */
+  .basemap-credit:not(.open) {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .basemap-credit.open {
+    max-width: 100%;
+  }
+}
