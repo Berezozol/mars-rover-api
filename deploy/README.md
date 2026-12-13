@@ -332,6 +332,9 @@ Check the Caddyfile once on the server before the first start (after install ste
 Each step must succeed before the next; on failure the script names the step, sends a Telegram
 message and rolls nothing back. The old app keeps serving until step 6 (migrations run as the
 owner role in a one-off container with the new image, then `db-roles.sql` is applied). Old images are kept: the newest 3.
+When the pull brings a new commit, `update.sh` re-executes itself (`exec`, `--skip-pull`, once) so
+that the new `update.sh` and `lib.sh` run, not the copies bash had already read; the deploy lock is
+inherited by the new process, not taken again.
 
 **The web interface and releases.** The Sol Index build lives in `/srv/mars/www/current`, a
 relative link to `/srv/mars/www/<tag>/`: the copy of `/app/frontend/dist` taken out of the image

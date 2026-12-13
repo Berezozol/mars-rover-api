@@ -6,6 +6,10 @@
 # Usage (as deploy, on the server):  /srv/mars/repo/deploy/vps/update.sh [--skip-pull]
 #   --skip-pull   build what is checked out now, without git pull
 # Environment: BRANCH (default master), KEEP_IMAGES (default 3).
+# Re-exec: bash keeps running the copy of this file (and of lib.sh) it read before the pull, so
+# when the pull moves HEAD the script re-executes the freshly pulled update.sh with --skip-pull
+# (exec, once; marker MARS_UPDATE_REEXEC=1) and the rest of the run uses the new code. The lock
+# (fd 9) is inherited by the exec, not taken again.
 #
 # Steps:
 #   1. git pull --ff-only in /srv/mars/repo
@@ -33,7 +37,13 @@ KEEP_IMAGES="${KEEP_IMAGES:-3}"
 HEALTH_URL="http://127.0.0.1:8000/health"
 HEALTH_TIMEOUT=120
 
-mars_deploy_lock
+# After the re-exec the lock is already held on fd 9 (inherited; flock on the same open file
+# description succeeds again). If the marker is set but fd 9 holds no lock, take it normally.
+if [[ "${MARS_UPDATE_REEXEC:-}" == "1" ]] && flock -n 9 2>/dev/null; then
+  :
+else
+  mars_deploy_lock
+fi
 
 skip_pull=0
 [[ "${1:-}" == "--skip-pull" ]] && skip_pull=1
@@ -61,12 +71,20 @@ chmod 644 "$MARS_DIR/secrets/pg_owner_password"
 prev_tag="$(env_get APP_TAG)"
 
 step "1/7 git pull --ff-only ($REPO_DIR, $BRANCH)"
-if [[ "$skip_pull" -eq 1 ]]; then
+if [[ "${MARS_UPDATE_REEXEC:-}" == "1" ]]; then
+  echo "already pulled by the first pass of this run (re-executed)"
+elif [[ "$skip_pull" -eq 1 ]]; then
   echo "skipped (--skip-pull)"
 else
+  head_before="$(git -C "$REPO_DIR" rev-parse HEAD)"
   git -C "$REPO_DIR" fetch --quiet origin "$BRANCH"
   git -C "$REPO_DIR" checkout --quiet "$BRANCH"
   git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH"
+  if [[ "$(git -C "$REPO_DIR" rev-parse HEAD)" != "$head_before" ]]; then
+    # The running copy of this script and lib.sh are the old ones: run the new version.
+    log "update.sh changed in the pull: re-running the new version"
+    MARS_UPDATE_REEXEC=1 exec "$REPO_DIR/deploy/vps/update.sh" --skip-pull
+  fi
 fi
 commit="$(git -C "$REPO_DIR" rev-parse --short=12 HEAD)"
 if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ]]; then
