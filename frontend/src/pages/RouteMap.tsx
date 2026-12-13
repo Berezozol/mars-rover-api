@@ -3,12 +3,13 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api/client";
 import type { LocationResponse, Rover, Sample, Traverse, Waypoint } from "../api/types";
 import { BasemapLayer } from "../components/BasemapLayer";
+import { BasemapCredit, Halo, HoverRing } from "../components/MapBits";
 import { NearView } from "../components/NearView";
 import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
 import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
-import { chooseLevel, loadBasemap, type Basemap } from "../lib/basemap";
+import { chooseLevel } from "../lib/basemap";
 import { fmt } from "../lib/format";
 import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import {
@@ -17,6 +18,7 @@ import {
   dotsPath,
   fitView,
   gridLabelsClear,
+  mapReserved,
   highlightRuns,
   km,
   gridLat,
@@ -52,18 +54,10 @@ import {
 import { nearHref, parseNearState, supportsNear, type NearState } from "../lib/near";
 import { Link, navigate, qs, useLocation, useQuery, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useBasemap } from "../lib/useBasemap";
+import { useMapWheel } from "../lib/useMapWheel";
 
 const LIST_PAGE = 8;
-const BASEMAP_KEY = "solindex.map.basemap";
-
-function readBasemapOn(): boolean {
-  try {
-    return window.localStorage.getItem(BASEMAP_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-
 const intParam = (v: string | null): number | null =>
   v !== null && /^\d+$/.test(v) ? Number(v) : null;
 
@@ -370,28 +364,9 @@ function RouteMapView({
     showSamples ? (groupAt.get(stopKey(w.sol, w.site, w.drive))?.items ?? []) : [];
 
   // Orbital basemap: loaded after the route is on screen; any failure leaves the plain map.
-  const [basemap, setBasemap] = useState<Basemap | null>(null);
-  const [basemapOn, setBasemapOn] = useState(readBasemapOn);
-  const [brokenTiles, setBrokenTiles] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => {
-    const ctl = new AbortController();
-    loadBasemap(rover.id, ctl.signal).then((m) => {
-      if (!ctl.signal.aborted) setBasemap(m);
-    });
-    return () => ctl.abort();
-  }, [rover.id]);
-  const onBasemapToggle = (on: boolean) => {
-    setBasemapOn(on);
-    try {
-      if (on) window.localStorage.removeItem(BASEMAP_KEY);
-      else window.localStorage.setItem(BASEMAP_KEY, "off");
-    } catch {
-      // storage unavailable: the choice lasts for this visit only
-    }
-  };
-  const onBrokenTile = (href: string) =>
-    setBrokenTiles((s) => (s.has(href) ? s : new Set(s).add(href)));
-  const showBasemap = basemap !== null && basemapOn;
+  const { basemap, basemapOn, showBasemap, setBasemapOn, brokenTiles, onBrokenTile } = useBasemap(
+    rover.id,
+  );
 
   useRestoreScroll(true);
   const askedSol = intParam(q.get("sol"));
@@ -481,62 +456,7 @@ function RouteMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Active map: after a click/tap or keyboard focus. Inactive again on a click outside or blur.
-  const [active, setActive] = useState(false);
-  const activeRef = useRef(false);
-  activeRef.current = active;
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const on = () => setActive(true);
-    // Focus counts only after a keyboard event (Tab, or Enter on "Show on map"), not after a mouse click elsewhere.
-    let keyboard = false;
-    const onKey = () => (keyboard = true);
-    const onPointer = () => (keyboard = false);
-    const onFocus = () => {
-      if (keyboard) setActive(true);
-    };
-    const off = (e: Event) => {
-      if (!el.contains(e.target as Node | null)) setActive(false);
-    };
-    const blur = (e: FocusEvent) => {
-      if (!el.contains(e.relatedTarget as Node | null)) setActive(false);
-    };
-    el.addEventListener("pointerdown", on);
-    el.addEventListener("focusin", onFocus);
-    el.addEventListener("focusout", blur);
-    document.addEventListener("pointerdown", off);
-    document.addEventListener("keydown", onKey, true);
-    document.addEventListener("pointerdown", onPointer, true);
-    return () => {
-      el.removeEventListener("pointerdown", on);
-      el.removeEventListener("focusin", onFocus);
-      el.removeEventListener("focusout", blur);
-      document.removeEventListener("pointerdown", off);
-      document.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("pointerdown", onPointer, true);
-    };
-  }, []);
-
-  // Ctrl/Cmd + wheel always zooms; a plain wheel zooms only on an active map and otherwise
-  // scrolls the page (needs a non-passive listener).
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey || activeRef.current)) return;
-      if (e.deltaY === 0) return;
-      e.preventDefault();
-      const r = el.getBoundingClientRect();
-      // Normalise to px (line x16, page x map height); the step follows the magnitude.
-      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1);
-      const f = Math.min(2, Math.max(0.5, Math.exp(-dy * 0.002)));
-      setView((v) => zoomAt(v, f, e.clientX - r.left, e.clientY - r.top, lowZoom(v)));
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const active = useMapWheel(mapRef, setView, lowZoom);
 
   const last = stops.length ? stops[stops.length - 1]! : null;
 
@@ -764,15 +684,12 @@ function RouteMapView({
     return lines;
   }, [view, kx, W, H]);
   const bar = scaleBar(view.ppu);
+  const { km: barKm, px: barPx } = bar;
   const shownLabels = useMemo(() => {
-    // Reserved zones in SVG px: scale bar + its text (top left), north arrow + N (top right).
-    const textW = scaleLabel(bar.km).length * 6.6;
-    const reserved = [
-      { x: 10, y: 14, w: 8 + Math.max(bar.px, textW), h: 34 },
-      { x: W - 38, y: 10, w: 24, h: 40 },
-    ];
-    return new Set(gridLabelsClear(grid, reserved).map((g) => g.key));
-  }, [grid, bar.km, bar.px, W]);
+    return new Set(
+      gridLabelsClear(grid, mapReserved({ km: barKm, px: barPx }, W)).map((g) => g.key),
+    );
+  }, [grid, barKm, barPx, W]);
 
   const shown = hover ?? sel;
   const shownStop = shown !== null ? stops[shown] : null;
@@ -919,7 +836,7 @@ function RouteMapView({
                   if (!drag.current) setHover(null);
                 }}
               >
-                {showBasemap && (
+                {showBasemap && basemap && (
                   <BasemapLayer
                     basemap={basemap}
                     z={chooseLevel(
@@ -1001,7 +918,10 @@ function RouteMapView({
                     </>
                   )}
                 {hover !== null && hover !== sel && stops[hover] && (
-                  <HoverRing view={view} kx={kx} w={stops[hover]!} basemap={showBasemap} />
+                  <HoverRing
+                    pt={project(view, kx, stops[hover]!.lon, stops[hover]!.lat)}
+                    basemap={showBasemap}
+                  />
                 )}
                 {selected && <SelRing view={view} kx={kx} w={selected} halo={showBasemap} />}
                 <g>
@@ -1070,11 +990,7 @@ function RouteMapView({
                 </Link>
               </div>
             )}
-            {showBasemap && (
-              <p class="basemap-credit" data-testid="basemap-credit">
-                {basemap.credit}
-              </p>
-            )}
+            {showBasemap && basemap && <BasemapCredit credit={basemap.credit} />}
             <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
               {basemap && (
                 <label class="tgl">
@@ -1082,7 +998,7 @@ function RouteMapView({
                     type="checkbox"
                     data-testid="basemap-toggle"
                     checked={basemapOn}
-                    onChange={(e) => onBasemapToggle(e.currentTarget.checked)}
+                    onChange={(e) => setBasemapOn(e.currentTarget.checked)}
                   />{" "}
                   Basemap
                 </label>
@@ -1418,45 +1334,6 @@ function RouteMapView({
           ...(hasSamples ? [`GET /api/v2/rovers/${rover.id}/samples`] : []),
         ]}
       />
-    </>
-  );
-}
-
-function HoverRing({
-  view,
-  kx,
-  w,
-  basemap,
-}: {
-  view: View;
-  kx: number;
-  w: Waypoint;
-  basemap: boolean;
-}) {
-  const [x, y] = project(view, kx, w.lon, w.lat);
-  const cx = x.toFixed(1);
-  const cy = y.toFixed(1);
-  return (
-    <>
-      {basemap ? (
-        <>
-          <circle class="hover-ring-halo halo-light" cx={cx} cy={cy} r="8" />
-          <circle class="hover-ring-halo halo-dark" cx={cx} cy={cy} r="8" />
-        </>
-      ) : (
-        <circle class="halo" cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" />
-      )}
-      <circle class="hover-ring" cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" />
-    </>
-  );
-}
-
-/** Two-polarity edge (light outside, dark inside) so a line reads on any imagery in either theme. */
-function Halo({ cls, d }: { cls: string; d: string }) {
-  return (
-    <>
-      <path class={`${cls} halo-light`} d={d} />
-      <path class={`${cls} halo-dark`} d={d} />
     </>
   );
 }

@@ -21,6 +21,7 @@ export default defineConfig({
     "map-p2.spec.ts",
     "owner-decisions.spec.ts",
     "basemap.spec.ts",
+    "near-basemap.spec.ts",
   ],
   use: { ...base.use, baseURL: "http://127.0.0.1:4173" },
   webServer: {

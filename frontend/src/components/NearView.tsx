@@ -5,12 +5,17 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, api, requestLine, searchPhotos } from "../api/client";
 import { describeError } from "../api/errors";
 import type { Camera, PhotoPage, Rover } from "../api/types";
+import { chooseLevel } from "../lib/basemap";
 import { fmt } from "../lib/format";
 import { useAsync } from "../lib/hooks";
+import { useBasemap } from "../lib/useBasemap";
+import { useMapWheel } from "../lib/useMapWheel";
 import {
   centerOn,
   dotsPath,
   fitView,
+  gridLabelsClear,
+  mapReserved,
   gridLat,
   gridLon,
   latLabel,
@@ -50,7 +55,9 @@ import {
 } from "../lib/near";
 import { pageLimit, MAX_BROWSABLE } from "../lib/search";
 import { Link, navigate } from "../router";
+import { BasemapLayer } from "./BasemapLayer";
 import { BusyAlert } from "./Busy";
+import { BasemapCredit, Halo, HoverRing } from "./MapBits";
 import { Pager } from "./Pager";
 import { PhotoTile } from "./PhotoTile";
 import { ErrorAlert, GridSkeleton } from "./States";
@@ -152,28 +159,11 @@ export function NearView({ rover, data, near }: Props) {
 
   const lowZoom = (v: View) => minPpu(bounds, v.W, v.H) * 0.6;
 
-  // Ctrl/Cmd + wheel zooms; a plain wheel keeps scrolling the page.
-  useEffect(() => {
-    const el = mapRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      setView((v) =>
-        zoomAt(
-          v,
-          e.deltaY < 0 ? 1.25 : 0.8,
-          e.clientX - rect.left,
-          e.clientY - rect.top,
-          lowZoom(v),
-        ),
-      );
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Ctrl/Cmd + wheel always zooms; a plain wheel zooms once the map is active (a click, a tap or the keyboard).
+  const active = useMapWheel(mapRef, setView, lowZoom);
+  const { basemap, basemapOn, showBasemap, setBasemapOn, brokenTiles, onBrokenTile } = useBasemap(
+    rover.id,
+  );
 
   const zoomBy = (f: number) => {
     const v = viewRef.current;
@@ -409,6 +399,12 @@ export function NearView({ rover, data, near }: Props) {
     return lines;
   }, [view, kx, W, H]);
   const bar = scaleBar(view.ppu);
+  const { km: barKm, px: barPx } = bar;
+  const shownLabels = useMemo(() => {
+    return new Set(
+      gridLabelsClear(grid, mapReserved({ km: barKm, px: barPx }, W)).map((g) => g.key),
+    );
+  }, [grid, barKm, barPx, W]);
   const pin = point ? project(view, kx, point.lon, point.lat) : null;
   const ringPx = radius !== null ? radiusDeg(radius) * view.ppu : 0;
   const hovered = hover !== null ? stops[hover] : null;
@@ -472,6 +468,17 @@ export function NearView({ rover, data, near }: Props) {
               Zoom to circle
             </button>
             <div class="mp-legend" role="group" aria-label="Legend">
+              {basemap && (
+                <label class="tgl">
+                  <input
+                    type="checkbox"
+                    data-testid="basemap-toggle"
+                    checked={basemapOn}
+                    onChange={(e) => setBasemapOn(e.currentTarget.checked)}
+                  />{" "}
+                  Basemap
+                </label>
+              )}
               <span>
                 <i class="lg-route" />
                 Route
@@ -493,6 +500,8 @@ export function NearView({ rover, data, near }: Props) {
           <div
             class="mp-wrap"
             ref={mapRef}
+            data-testid="near-map-canvas"
+            data-active={active ? "true" : "false"}
             tabIndex={0}
             role="group"
             aria-roledescription="interactive map"
@@ -502,14 +511,14 @@ export function NearView({ rover, data, near }: Props) {
           >
             <svg
               ref={svgRef}
-              class={`near-svg${dragging ? " dragging" : ""}`}
+              class={`near-svg${dragging ? " dragging" : ""}${showBasemap ? " has-basemap" : ""}`}
               viewBox={`0 0 ${W} ${H}`}
               role="img"
               aria-label={`${rover.name} route with stops${
                 point && radius !== null
                   ? `, the search point and a ${radiusLabel(radius)} radius`
                   : ", no search point yet"
-              }`}
+              }${showBasemap ? ", on orbital imagery" : ""}`}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -517,43 +526,72 @@ export function NearView({ rover, data, near }: Props) {
                 if (!drag.current) setHover(null);
               }}
             >
+              {showBasemap && basemap && (
+                <BasemapLayer
+                  basemap={basemap}
+                  z={chooseLevel(
+                    basemap,
+                    view.ppu,
+                    typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+                  )}
+                  view={view}
+                  kx={kx}
+                  broken={brokenTiles}
+                  onBroken={onBrokenTile}
+                />
+              )}
               {grid.map((g) => (
                 <g key={g.key}>
                   <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
-                  <text class="g-label" x={g.lx} y={g.ly}>
-                    {g.label}
-                  </text>
+                  {shownLabels.has(g.key) && (
+                    <text class="g-label" x={g.lx} y={g.ly}>
+                      {g.label}
+                    </text>
+                  )}
                 </g>
               ))}
-              <path class="route-base" d={baseD} />
-              <path class="stops-base" d={outsideD} />
-              {insideD && <path class="stops-in" d={insideD} />}
               {pin && radius !== null && (
-                <circle
-                  class="ring"
-                  cx={pin[0].toFixed(1)}
-                  cy={pin[1].toFixed(1)}
-                  r={ringPx.toFixed(1)}
-                />
-              )}
-              {hoverPt && (
                 <>
+                  {showBasemap && (
+                    <>
+                      <circle
+                        class="ring-halo halo-light"
+                        cx={pin[0].toFixed(1)}
+                        cy={pin[1].toFixed(1)}
+                        r={ringPx.toFixed(1)}
+                      />
+                      <circle
+                        class="ring-halo halo-dark"
+                        cx={pin[0].toFixed(1)}
+                        cy={pin[1].toFixed(1)}
+                        r={ringPx.toFixed(1)}
+                      />
+                    </>
+                  )}
                   <circle
-                    class="halo"
-                    cx={hoverPt[0].toFixed(1)}
-                    cy={hoverPt[1].toFixed(1)}
-                    r="8"
-                  />
-                  <circle
-                    class="hover-ring"
-                    cx={hoverPt[0].toFixed(1)}
-                    cy={hoverPt[1].toFixed(1)}
-                    r="8"
+                    class="ring"
+                    cx={pin[0].toFixed(1)}
+                    cy={pin[1].toFixed(1)}
+                    r={ringPx.toFixed(1)}
                   />
                 </>
               )}
+              {showBasemap && <Halo cls="route-halo" d={baseD} />}
+              <path class="route-base" d={baseD} />
+              {showBasemap && <Halo cls="route-halo-dots" d={outsideD} />}
+              <path class="stops-base" d={outsideD} />
+              {showBasemap && insideD && <Halo cls="stops-in-halo" d={insideD} />}
+              {insideD && <path class="stops-in" d={insideD} />}
+              {hoverPt && <HoverRing pt={hoverPt} basemap={showBasemap} />}
               {pin && (
                 <g transform={`translate(${pin[0].toFixed(1)} ${pin[1].toFixed(1)})`}>
+                  {showBasemap && (
+                    <>
+                      <Halo cls="pin-halo" d="M-10 0H10M0 -10V10" />
+                      <circle class="pin-halo halo-light" r="5" />
+                      <circle class="pin-halo halo-dark" r="5" />
+                    </>
+                  )}
                   <path class="pin-cross" d="M-10 0H10M0 -10V10" />
                   <circle class="pin-dot" r="5" />
                   <text class="pin-label" x="10" y="-10">
@@ -568,7 +606,7 @@ export function NearView({ rover, data, near }: Props) {
                 </text>
               </g>
               <g transform={`translate(${W - 26} 30)`}>
-                <path d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
+                <path class="north-arrow" d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
                 <text class="north" x="0" y="22" text-anchor="middle">
                   N
                 </text>
@@ -593,6 +631,7 @@ export function NearView({ rover, data, near }: Props) {
               </div>
             )}
           </div>
+          {showBasemap && basemap && <BasemapCredit credit={basemap.credit} />}
           <div class="mp-foot">
             <span id="near-live" aria-live="polite">
               {live ||
@@ -601,7 +640,10 @@ export function NearView({ rover, data, near }: Props) {
                   : " ")}
             </span>
             <span class="spacer" />
-            <span>Plain background: no imagery. Drag to pan, Ctrl + wheel to zoom.</span>
+            <span>
+              {showBasemap ? "Background: orbital imagery." : "Plain background: no imagery."} Drag
+              to pan; click the map, then scroll to zoom.
+            </span>
             <span>Positions: JPL MMGIS map layers.</span>
           </div>
         </section>

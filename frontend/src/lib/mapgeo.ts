@@ -323,6 +323,15 @@ export interface Box {
   h: number;
 }
 
+/** Reserved zones in SVG px: scale bar + its text (top left), north arrow + N (top right). */
+export function mapReserved(bar: { km: number; px: number }, W: number): Box[] {
+  const textW = scaleLabel(bar.km).length * 6.6;
+  return [
+    { x: 10, y: 14, w: 8 + Math.max(bar.px, textW), h: 34 },
+    { x: W - 38, y: 10, w: 24, h: 40 },
+  ];
+}
+
 /**
  * Grid labels that do not overlap any reserved box (SVG px: scale bar and its text, north arrow).
  * A label box is estimated, not measured: labels are 11px mono text anchored at the start, so the

@@ -522,7 +522,10 @@ input[aria-invalid="true"] {
 .route-halo-dots,
 .route-halo-hi-dots,
 .sel-ring-halo,
-.hover-ring-halo {
+.hover-ring-halo,
+.stops-in-halo,
+.ring-halo,
+.pin-halo {
   fill: none;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -547,10 +550,12 @@ input[aria-invalid="true"] {
 .route-halo-dots.halo-dark {
   stroke-width: 7;
 }
-.route-halo-hi-dots.halo-light {
+.route-halo-hi-dots.halo-light,
+.stops-in-halo.halo-light {
   stroke-width: 13;
 }
-.route-halo-hi-dots.halo-dark {
+.route-halo-hi-dots.halo-dark,
+.stops-in-halo.halo-dark {
   stroke-width: 10;
 }
 .sel-ring-halo.halo-light {
@@ -564,6 +569,18 @@ input[aria-invalid="true"] {
 }
 .hover-ring-halo.halo-dark {
   stroke-width: 4.5;
+}
+.ring-halo.halo-light {
+  stroke-width: 8;
+}
+.ring-halo.halo-dark {
+  stroke-width: 5;
+}
+.pin-halo.halo-light {
+  stroke-width: 9;
+}
+.pin-halo.halo-dark {
+  stroke-width: 6;
 }
 .has-basemap .north,
 .has-basemap .north-arrow {
