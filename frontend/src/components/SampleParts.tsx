@@ -5,7 +5,7 @@ import { hasTubePhotos, STATUS_CLASS, STATUS_LABEL, tubePhotosHref } from "../li
 import { Link } from "../router";
 
 /** True once the element is near the viewport (or at once where IntersectionObserver is missing). */
-function useNearViewport<T extends Element>(): [RefObject<T>, boolean] {
+function useNearViewport<T extends Element>(): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null);
   const [near, setNear] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
@@ -89,7 +89,7 @@ export function StatusBadge({ x }: { x: Sample }) {
 /** Status, type and rock badges, with the type label as published. */
 export function SampleBadges({ x }: { x: Sample }) {
   return (
-    <div class="row" style={{ gap: 6 }}>
+    <div class="row" style={{ gap: "6px" }}>
       <StatusBadge x={x} />
       <span class="badge no-dot">{x.sample_type_label.trim() || "—"}</span>
       {x.rock_type && <span class="badge no-dot">{x.rock_type}</span>}

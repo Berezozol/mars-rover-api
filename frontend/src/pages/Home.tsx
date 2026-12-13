@@ -33,7 +33,7 @@ function RoverCard({ rover, index }: { rover: Rover; index: number }) {
           <h2 id={`r-${rover.id}`}>
             <Link href={hrefLatest}>{rover.name}</Link>
           </h2>
-          <span class="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+          <span class="row" style={{ gap: "6px", flexWrap: "nowrap" }}>
             <span class={`badge ${rover.status === "active" ? "badge-active" : "badge-complete"}`}>
               {statusLabel(rover.status)}
             </span>
@@ -232,7 +232,7 @@ export function Home() {
           <div class="grid-rovers" role="status" aria-live="polite">
             <span class="visually-hidden">Loading rovers…</span>
             {[0, 1].map((i) => (
-              <div key={i} class="skeleton" style={{ height: 300 }} aria-hidden="true" />
+              <div key={i} class="skeleton" style={{ height: "300px" }} aria-hidden="true" />
             ))}
           </div>
         )}

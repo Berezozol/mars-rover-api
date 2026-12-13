@@ -178,7 +178,7 @@ describe("Subscribe on the photos page", () => {
     await screen.findByRole("button", { name: /Subscribe \(RSS\)/ });
     await waitFor(() => expect(alternates()).toHaveLength(1));
     view.unmount();
-    expect(alternates()).toHaveLength(0);
+    await waitFor(() => expect(alternates()).toHaveLength(0));
 
     open("/rovers/spirit");
     await screen.findByRole("heading", { name: "Spirit photos" });

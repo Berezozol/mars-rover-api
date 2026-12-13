@@ -1,5 +1,5 @@
 // A tiny History API router: location state, navigate(), <Link> and route matching.
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren, PartialAnchorHTMLAttributes, TargetedMouseEvent } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { DATA_SETS, matchParts, type DataSet } from "./routeTable";
 
@@ -250,14 +250,15 @@ export function qs(params: Record<string, string | number | undefined | null>): 
   return s ? `?${s}` : "";
 }
 
-type LinkProps = Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & {
+// "role" is omitted: preact 11 AnchorHTMLAttributes is a union where role conflicts with ours.
+type LinkProps = Omit<PartialAnchorHTMLAttributes<HTMLAnchorElement>, "href" | "role"> & {
   href: string;
   children?: ComponentChildren;
 };
 
 /** An anchor that navigates without a page load, but keeps native behaviour for new tabs etc. */
 export function Link({ href, onClick, ...rest }: LinkProps) {
-  const handle = (e: JSX.TargetedMouseEvent<HTMLAnchorElement>) => {
+  const handle = (e: TargetedMouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
     if (
       e.defaultPrevented ||

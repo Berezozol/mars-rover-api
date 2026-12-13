@@ -93,11 +93,11 @@ export function WeatherSection() {
       {state.status === "loading" ? (
         <div role="status" aria-label="Loading weather">
           <span class="visually-hidden">Loading weather…</span>
-          <div class="skeleton" style={{ height: 86 }} aria-hidden="true" />
-          <div class="skeleton" style={{ height: 180, marginTop: 12 }} aria-hidden="true" />
+          <div class="skeleton" style={{ height: "86px" }} aria-hidden="true" />
+          <div class="skeleton" style={{ height: "180px", marginTop: "12px" }} aria-hidden="true" />
           <div
             class="skeleton"
-            style={{ height: 36, width: "60%", marginTop: 12 }}
+            style={{ height: "36px", width: "60%", marginTop: "12px" }}
             aria-hidden="true"
           />
         </div>

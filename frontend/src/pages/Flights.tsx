@@ -162,7 +162,7 @@ function FlightsView({ rover }: { rover: Rover }) {
               <div
                 key={i}
                 class="skeleton"
-                style={{ height: 34, marginBottom: 10 }}
+                style={{ height: "34px", marginBottom: "10px" }}
                 aria-hidden="true"
               />
             ))}
@@ -240,8 +240,8 @@ function Tiles({ summary, loading }: { summary: ReturnType<typeof summarize>; lo
       <section class="tiles" aria-hidden="true">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} class="card tile">
-            <div class="skeleton" style={{ height: 14, width: "50%" }} />
-            <div class="skeleton" style={{ height: 30, marginTop: 8, width: "70%" }} />
+            <div class="skeleton" style={{ height: "14px", width: "50%" }} />
+            <div class="skeleton" style={{ height: "30px", marginTop: "8px", width: "70%" }} />
           </div>
         ))}
       </section>

@@ -74,7 +74,12 @@ function HourBar({ cur, setCur }: { cur: Cursor; setCur: Dispatch<StateUpdater<C
     slider.current?.focus();
   };
   return (
-    <div class="hour-bar" style={{ marginTop: 16 }} role="group" aria-label="Shared hour cursor">
+    <div
+      class="hour-bar"
+      style={{ marginTop: "16px" }}
+      role="group"
+      aria-label="Shared hour cursor"
+    >
       <label for="hourIn">
         <span class="hb-i">Inspect </span>hour<span class="hb-lmst"> (LMST)</span>
       </label>
@@ -132,7 +137,7 @@ function NoWeather({ rover, name, sol }: { rover: string; name: string; sol: num
             {name} · sol {sol}
           </h1>
         </section>
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: "16px" }}>
           <EmptyState
             title="No weather data for this rover"
             actions={
@@ -174,7 +179,7 @@ function Report({ rover, name, sol }: { rover: string; name: string; sol: number
     body = (
       <>
         {head(null)}
-        <div role="status" aria-label={`Loading sol ${sol}`} style={{ marginTop: 16 }}>
+        <div role="status" aria-label={`Loading sol ${sol}`} style={{ marginTop: "16px" }}>
           <div class="charts" aria-hidden="true">
             {Array.from({ length: 5 }, (_, i) => (
               <div key={i} class="card pc">
@@ -194,7 +199,7 @@ function Report({ rover, name, sol }: { rover: string; name: string; sol: number
       ) : e instanceof ApiError && e.code === "sol_not_found" ? (
         <>
           {head(null)}
-          <div style={{ marginTop: 16 }}>
+          <div style={{ marginTop: "16px" }}>
             <EmptyState
               title={`No data for sol ${sol}`}
               actions={
@@ -212,7 +217,7 @@ function Report({ rover, name, sol }: { rover: string; name: string; sol: number
       ) : (
         <>
           {head(null)}
-          <div style={{ marginTop: 16 }}>
+          <div style={{ marginTop: "16px" }}>
             <span class="visually-hidden" role="status">
               Sol {sol} could not be loaded.
             </span>
@@ -277,7 +282,7 @@ function NoWeatherRadiation({
     return (
       <>
         {head}
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: "16px" }}>
           <EmptyState title={`No data for sol ${sol}`} actions={photos}>
             There is no weather or radiation data for this sol in the source archives (the
             instruments were off, the sol is missing, or it is not published yet). Nothing is
@@ -297,7 +302,7 @@ function NoWeatherRadiation({
   return (
     <>
       {head}
-      <div style={{ marginTop: 16 }} data-testid="no-weather">
+      <div style={{ marginTop: "16px" }} data-testid="no-weather">
         <EmptyState title={`No weather data for sol ${sol}`} actions={photos}>
           The source archive has no weather files for this sol (the instrument was off, the sol is
           missing, or it is not published yet). Nothing is estimated or interpolated. Radiation data
@@ -308,7 +313,7 @@ function NoWeatherRadiation({
       <div class="visually-hidden" role="status" aria-live="polite" data-testid="hour-announce">
         {announce}
       </div>
-      <div style={{ marginTop: 32 }}>
+      <div style={{ marginTop: "32px" }}>
         <SolRadiationHourly
           state={rad.state}
           retry={rad.retry}
@@ -319,7 +324,7 @@ function NoWeatherRadiation({
           onHour={onHour}
         />
       </div>
-      <div style={{ marginTop: 32 }}>
+      <div style={{ marginTop: "32px" }}>
         <SolRadiationDailyView sol={sol} {...daily} />
       </div>
     </>
@@ -573,7 +578,7 @@ function Loaded({
     <>
       <Head rover={rover} name={name} sol={sol} detail={detail} lat={lat} dose={dose} />
       {isPartial(detail) && (
-        <div class="alert alert-warn" role="note" style={{ marginTop: 16 }}>
+        <div class="alert alert-warn" role="note" style={{ marginTop: "16px" }}>
           <div>
             <div class="alert-title">Partial coverage</div>
             <div>
@@ -588,7 +593,7 @@ function Loaded({
       <div class="visually-hidden" role="status" aria-live="polite" data-testid="hour-announce">
         {announce}
       </div>
-      <div class="sec-head" style={{ marginTop: 24 }}>
+      <div class="sec-head" style={{ marginTop: "24px" }}>
         <h2 id="weatherHourH">Weather by hour</h2>
       </div>
       {sun && (
@@ -613,7 +618,7 @@ function Loaded({
             ? "Dashed lines: the lowest and highest value of the whole sol (this server has no hourly minimum and maximum yet)."
             : ""}
       </p>
-      <div class="charts" style={{ marginTop: 12 }}>
+      <div class="charts" style={{ marginTop: "12px" }}>
         {defs.map((d) => (
           <HourChart
             key={d.id}
@@ -627,7 +632,7 @@ function Loaded({
       </div>
       {rover === RAD_ROVER ? (
         <>
-          <div style={{ marginTop: 32 }}>
+          <div style={{ marginTop: "32px" }}>
             <SolRadiationHourly
               state={rad.state}
               retry={rad.retry}
@@ -638,16 +643,16 @@ function Loaded({
               onHour={onHour}
             />
           </div>
-          <div style={{ marginTop: 32 }}>
+          <div style={{ marginTop: "32px" }}>
             <SolRadiationDaily rover={rover} sol={sol} />
           </div>
         </>
       ) : (
-        <p class="hint" style={{ marginTop: 16 }}>
+        <p class="hint" style={{ marginTop: "16px" }}>
           No radiation series for {name}: Sol Index has radiation data for Curiosity only.
         </p>
       )}
-      <div style={{ marginTop: 16 }}>
+      <div style={{ marginTop: "16px" }}>
         <HoursTable
           defs={defs}
           hours={detail.hours ?? []}
@@ -656,7 +661,7 @@ function Loaded({
           hour={cur.pinned}
         />
       </div>
-      <section class="card panel sr-sources" aria-labelledby="srcH" style={{ marginTop: 16 }}>
+      <section class="card panel sr-sources" aria-labelledby="srcH" style={{ marginTop: "16px" }}>
         <h2 id="srcH" style={{ fontSize: "var(--fs-md)" }}>
           Credit and source files
         </h2>

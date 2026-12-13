@@ -317,7 +317,7 @@ export function WeatherChart(p: Props) {
           class="wx-tip"
           data-testid="weather-tooltip"
           aria-hidden="true"
-          style={{ left: Math.max(4, Math.min(tipAt.left, w - 220)) }}
+          style={{ left: `${Math.max(4, Math.min(tipAt.left, w - 220))}px` }}
         >
           <b>Sol {tip.r.sol}</b> · {tip.r.earth_date}
           <br />

@@ -551,8 +551,8 @@ function Found({
             stroke-linejoin="round"
           />
         </svg>
-        <h3 style={{ marginTop: 12 }}>No photos match this search</h3>
-        <p class="muted small" style={{ marginBottom: 8 }}>
+        <h3 style={{ marginTop: "12px" }}>No photos match this search</h3>
+        <p class="muted small" style={{ marginBottom: "8px" }}>
           Check these, from most to least likely:
         </p>
         <ul class="reasons">

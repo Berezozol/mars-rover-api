@@ -88,7 +88,7 @@ export function SolRadiationHourly({ state, retry, defs, sol, night, hour, onHou
             class="alert alert-warn"
             role="note"
             data-testid="rad-timing-caveat"
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: "12px" }}
           >
             <div>
               <div class="alert-title">Observation times may be shifted</div>

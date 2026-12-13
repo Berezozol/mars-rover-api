@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { zoomAt, type View } from "./mapgeo";
 
 export function useMapWheel(
-  mapRef: RefObject<HTMLElement>,
+  mapRef: RefObject<HTMLElement | null>,
   setView: (u: StateUpdater<View>) => void,
   lowZoom: (v: View) => number,
 ): boolean {

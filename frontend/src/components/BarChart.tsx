@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { TargetedKeyboardEvent, TargetedPointerEvent } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fmt } from "../lib/format";
 import { axisLabel, niceMax, periodLabel, periodName } from "../lib/stats";
@@ -75,7 +75,7 @@ export function BarChart({ title, unit, bars, id }: Props) {
     if (el) el.scrollLeft = el.scrollWidth;
   }, [n, W]);
 
-  const onKey = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+  const onKey = (e: TargetedKeyboardEvent<HTMLDivElement>) => {
     let i: number;
     if (e.key === "ArrowRight") i = Math.min(cur + 1, n - 1);
     else if (e.key === "ArrowLeft") i = Math.max(cur < 0 ? n - 1 : cur - 1, 0);
@@ -90,7 +90,7 @@ export function BarChart({ title, unit, bars, id }: Props) {
       el.scrollLeft = x - el.clientWidth / 2;
     }
   };
-  const onMove = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
+  const onMove = (e: TargetedPointerEvent<HTMLDivElement>) => {
     const svg = e.currentTarget.querySelector("svg");
     if (!svg) return;
     const i = Math.floor((e.clientX - svg.getBoundingClientRect().left - M.l) / step);

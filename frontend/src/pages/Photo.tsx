@@ -631,7 +631,7 @@ function Meta({
     <aside class="card panel meta" aria-labelledby="ph-title">
       <section>
         <h1 id="ph-title">{photo.title ?? `${photo.camera.name}, sol ${photo.sol}`}</h1>
-        <div class="row" style={{ gap: 8, marginBottom: "var(--s3)" }}>
+        <div class="row" style={{ gap: "8px", marginBottom: "var(--s3)" }}>
           <span class="badge no-dot">{photo.sample_type}</span>
           <span class="badge no-dot mono">#{photo.id}</span>
           <FlightBadge photo={photo} />

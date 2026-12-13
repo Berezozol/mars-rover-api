@@ -102,7 +102,7 @@ export function BusyAlert({
         </ul>
         {actions && <div class="row">{actions}</div>}
         {view.raw && (
-          <details style={{ marginTop: 8 }}>
+          <details style={{ marginTop: "8px" }}>
             <summary class="small">Response details</summary>
             <pre class="raw">{view.raw}</pre>
           </details>

@@ -22,6 +22,7 @@ export default defineConfig({
     "owner-decisions.spec.ts",
     "basemap.spec.ts",
     "near-basemap.spec.ts",
+    "inline-units.spec.ts",
   ],
   use: { ...base.use, baseURL: "http://127.0.0.1:4173" },
   webServer: {

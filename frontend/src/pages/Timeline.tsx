@@ -78,8 +78,8 @@ function TimelineBody({ rover, maxSol }: { rover: Rover; maxSol: number }) {
     return (
       <div role="status" aria-live="polite">
         <span class="visually-hidden">Loading the manifest…</span>
-        <div class="skeleton" style={{ height: 70, marginBottom: 16 }} aria-hidden="true" />
-        <div class="skeleton" style={{ height: 240 }} aria-hidden="true" />
+        <div class="skeleton" style={{ height: "70px", marginBottom: "16px" }} aria-hidden="true" />
+        <div class="skeleton" style={{ height: "240px" }} aria-hidden="true" />
       </div>
     );
   }
@@ -127,8 +127,8 @@ function TipLayer() {
       class="tip"
       role="tooltip"
       style={{
-        left: Math.max(8, Math.min(window.innerWidth - 268, tip.x - 100)),
-        top: Math.max(8, tip.y - 12 - tip.lines.length * 18 - 16),
+        left: `${Math.max(8, Math.min(window.innerWidth - 268, tip.x - 100))}px`,
+        top: `${Math.max(8, tip.y - 12 - tip.lines.length * 18 - 16)}px`,
       }}
     >
       <strong>{tip.lines[0]}</strong>
@@ -227,12 +227,12 @@ function Charts({ rover, maxSol, manifest }: { rover: Rover; maxSol: number; man
         />
         <div class="legend" aria-hidden="true">
           <span class="sw" style={{ background: "var(--seq-0)" }} /> none
-          <span style={{ marginLeft: 8 }}>fewer</span>
+          <span style={{ marginLeft: "8px" }}>fewer</span>
           {[1, 2, 3, 4].map((n) => (
             <span key={n} class="sw" style={{ background: `var(--seq-${n})` }} />
           ))}
           <span>more</span>
-          <span style={{ marginLeft: 8 }}>
+          <span style={{ marginLeft: "8px" }}>
             <span
               class="sw"
               style={{ boxShadow: "inset 0 0 0 2px var(--text)", verticalAlign: "middle" }}
@@ -442,7 +442,7 @@ function Detail(props: {
             max={maxSol}
             aria-invalid={formErr?.field === "from" ? "true" : undefined}
             aria-describedby={formErr?.field === "from" ? "from-err" : undefined}
-            style={{ width: 110 }}
+            style={{ width: "110px" }}
             value={fromText}
             onInput={(e) => setFromText(e.currentTarget.value)}
           />
@@ -461,7 +461,7 @@ function Detail(props: {
             max={maxSol}
             aria-invalid={formErr?.field === "to" ? "true" : undefined}
             aria-describedby={formErr?.field === "to" ? "to-err" : undefined}
-            style={{ width: 110 }}
+            style={{ width: "110px" }}
             value={toText}
             onInput={(e) => setToText(e.currentTarget.value)}
           />

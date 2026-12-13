@@ -268,7 +268,8 @@ export function KeysManage() {
                 ref={inputRef}
                 class="mono-in"
                 name="apikey"
-                type={reveal ? "text" : "password"}
+                /* Type spread keeps the literal type narrow: preact 11 InputHTMLAttributes rejects a plain string. */
+                {...(reveal ? { type: "text" as const } : { type: "password" as const })}
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck={false}

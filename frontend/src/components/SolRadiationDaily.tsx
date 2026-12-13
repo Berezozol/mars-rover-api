@@ -42,7 +42,7 @@ export function SolRadiationDailyView({ sol, state, retry }: { sol: number } & D
   if (state.status === "loading") {
     body = (
       <div role="status" aria-label="Loading radiation">
-        <div class="skeleton" style={{ height: 80 }} aria-hidden="true" />
+        <div class="skeleton" style={{ height: "80px" }} aria-hidden="true" />
       </div>
     );
   } else if (state.status === "error") {
@@ -130,7 +130,7 @@ export function SolRadiationDailyView({ sol, state, retry }: { sol: number } & D
               cursor={today ? { x: sol, dots } : null}
               testId="rad-trend"
             />
-            <div class="legend" style={{ marginTop: 4 }}>
+            <div class="legend" style={{ marginTop: "4px" }}>
               <span>
                 <i aria-hidden="true" />E
               </span>

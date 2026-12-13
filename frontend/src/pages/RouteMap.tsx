@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { JSX, TargetedKeyboardEvent, TargetedPointerEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api/client";
 import type { LocationResponse, Rover, Sample, Traverse, Waypoint } from "../api/types";
@@ -225,8 +225,8 @@ function MapLoader({ rover, near }: { rover: Rover; near: NearState | null }) {
         <section class="mp-summary" aria-hidden="true">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} class="card tile-stat">
-              <div class="skeleton" style={{ height: 14, width: "60%", marginBottom: 8 }} />
-              <div class="skeleton" style={{ height: 22, width: "40%" }} />
+              <div class="skeleton" style={{ height: "14px", width: "60%", marginBottom: "8px" }} />
+              <div class="skeleton" style={{ height: "22px", width: "40%" }} />
             </div>
           ))}
         </section>
@@ -531,12 +531,12 @@ function RouteMapView({
     const r = svgRef.current?.getBoundingClientRect();
     return [e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0)];
   };
-  const onPointerDown = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerDown = (e: TargetedPointerEvent<SVGSVGElement>) => {
     if (e.pointerType === "touch") return;
     drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
-  const onPointerMove = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerMove = (e: TargetedPointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (d) {
       const dx = e.clientX - d.x;
@@ -565,7 +565,7 @@ function RouteMapView({
     const h = nearestStop(allStops, view, kx, mx, my);
     if (h !== hover) setHover(h);
   };
-  const onPointerUp = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerUp = (e: TargetedPointerEvent<SVGSVGElement>) => {
     const moved = drag.current?.moved;
     drag.current = null;
     setDragging(false);
@@ -576,7 +576,7 @@ function RouteMapView({
     else if (e.pointerType === "mouse") setSel(null);
   };
 
-  const onKeyDown = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: TargetedKeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
@@ -941,7 +941,7 @@ function RouteMapView({
                 <div
                   class="mp-tip"
                   role="presentation"
-                  style={{ left: tipPos.left, top: tipPos.top }}
+                  style={{ left: `${tipPos.left}px`, top: `${tipPos.top}px` }}
                 >
                   <strong>Sol {shownStop.sol}</strong>
                   Site {shownStop.site} · drive {shownStop.drive}
@@ -1385,12 +1385,12 @@ function SampleCards({ samples }: { samples: Sample[] }) {
                 {x.feature_name ? ` · ${x.feature_name}` : ""}
               </div>
             )}
-            <div class="apx" style={{ marginTop: 4 }}>
+            <div class="apx" style={{ marginTop: "4px" }}>
               {MATCH_TEXT[l.match]}
               {x.sol !== null && l.sol !== x.sol ? ` Stop of sol ${l.sol}.` : ""}
             </div>
             {x.sol !== null && (
-              <div class="small" style={{ marginTop: 6 }}>
+              <div class="small" style={{ marginTop: "6px" }}>
                 <TubeLink sol={x.sol} number={x.number} after=" · " />
                 <Link href={solPhotosHref(x.sol)}>Photos of sol {x.sol}</Link>
               </div>

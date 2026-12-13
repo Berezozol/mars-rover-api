@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "preact/hooks";
-import type { JSX } from "preact";
+import type { TargetedKeyboardEvent } from "preact";
 import { api, photoStats, requestLine } from "../api/client";
 import { periodInvalidIds } from "../api/errors";
 import type { Camera, Rover, StatsGroup, StatsResponse } from "../api/types";
@@ -342,10 +342,10 @@ function Loading() {
       <div class="cards" aria-hidden="true">
         {[0, 1, 2].map((i) => (
           <div key={i} class="card rcard">
-            <div class="skeleton" style={{ height: 20, width: "50%" }} />
-            <div class="skeleton" style={{ height: 36, width: "70%" }} />
-            <div class="skeleton" style={{ height: 14 }} />
-            <div class="skeleton" style={{ height: 14, width: "80%" }} />
+            <div class="skeleton" style={{ height: "20px", width: "50%" }} />
+            <div class="skeleton" style={{ height: "36px", width: "70%" }} />
+            <div class="skeleton" style={{ height: "14px" }} />
+            <div class="skeleton" style={{ height: "14px", width: "80%" }} />
           </div>
         ))}
       </div>
@@ -537,7 +537,7 @@ interface BreakdownProps {
 function Breakdown(p: BreakdownProps) {
   const tabs = STATS_TABS;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const onKey = (e: JSX.TargetedKeyboardEvent<HTMLButtonElement>, i: number) => {
+  const onKey = (e: TargetedKeyboardEvent<HTMLButtonElement>, i: number) => {
     const k = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!k) return;
     e.preventDefault();
@@ -603,7 +603,7 @@ function Breakdown(p: BreakdownProps) {
         )}
         {p.result.status === "loading" && (
           <div class="card panel" role="status">
-            <div class="skeleton" style={{ height: 200 }} />
+            <div class="skeleton" style={{ height: "200px" }} />
             <span class="visually-hidden">Loading…</span>
           </div>
         )}

@@ -1,6 +1,6 @@
 // "Photos near a point": a mode of the route map. The point and the radius live in the address
 // (`?near=LAT,LON&radius_km=R`); the map, the fields and the stops of a rover all set the same point.
-import type { JSX } from "preact";
+import type { TargetedKeyboardEvent, TargetedPointerEvent } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, api, requestLine, searchPhotos } from "../api/client";
 import { describeError } from "../api/errors";
@@ -190,12 +190,12 @@ export function NearView({ rover, data, near }: Props) {
     const r = svgRef.current?.getBoundingClientRect();
     return [e.clientX - (r?.left ?? 0), e.clientY - (r?.top ?? 0)];
   };
-  const onPointerDown = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerDown = (e: TargetedPointerEvent<SVGSVGElement>) => {
     if (e.pointerType === "touch") return;
     drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
-  const onPointerMove = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerMove = (e: TargetedPointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (d) {
       const dx = e.clientX - d.x;
@@ -213,7 +213,7 @@ export function NearView({ rover, data, near }: Props) {
     const h = nearestStop(allStops, view, kx, mx, my);
     if (h !== hover) setHover(h);
   };
-  const onPointerUp = (e: JSX.TargetedPointerEvent<SVGSVGElement>) => {
+  const onPointerUp = (e: TargetedPointerEvent<SVGSVGElement>) => {
     const moved = drag.current?.moved;
     drag.current = null;
     setDragging(false);
@@ -230,7 +230,7 @@ export function NearView({ rover, data, near }: Props) {
 
   /** The stop nearest to the point, or the last stop: where the arrow keys start from. */
   const currentStop = point ? (nearestStopTo(stops, point)?.i ?? null) : null;
-  const onKeyDown = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: TargetedKeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
@@ -618,8 +618,8 @@ export function NearView({ rover, data, near }: Props) {
                 class="mp-tip"
                 role="presentation"
                 style={{
-                  left: Math.min(Math.max(hoverPt[0] + 14, 4), Math.max(W - 214, 4)),
-                  top: Math.max(hoverPt[1] - 70, 4),
+                  left: `${Math.min(Math.max(hoverPt[0] + 14, 4), Math.max(W - 214, 4))}px`,
+                  top: `${Math.max(hoverPt[1] - 70, 4)}px`,
                 }}
               >
                 <strong>Sol {hovered.sol}</strong>

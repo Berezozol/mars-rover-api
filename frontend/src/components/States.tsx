@@ -64,7 +64,7 @@ export function ErrorAlert({ error, onRetry, actions, title, alwaysTitle }: Erro
           )}
         </div>
         {v.raw && (
-          <details style={{ marginTop: 8 }}>
+          <details style={{ marginTop: "8px" }}>
             <summary class="small">Response details</summary>
             <pre class="raw">{v.raw}</pre>
           </details>
@@ -80,8 +80,8 @@ export function GridSkeleton({ count = 12 }: { count?: number }) {
       {Array.from({ length: count }, (_, i) => (
         <div key={i}>
           <div class="skeleton" style={{ aspectRatio: "4/3" }} />
-          <div class="skeleton" style={{ height: 10, marginTop: 8, width: "70%" }} />
-          <div class="skeleton" style={{ height: 10, marginTop: 6, width: "45%" }} />
+          <div class="skeleton" style={{ height: "10px", marginTop: "8px", width: "70%" }} />
+          <div class="skeleton" style={{ height: "10px", marginTop: "6px", width: "45%" }} />
         </div>
       ))}
     </div>
@@ -120,10 +120,10 @@ export function PageSkeleton({ label = "Loading…" }: { label?: string }) {
       <span class="visually-hidden">{label}</span>
       <div
         class="skeleton"
-        style={{ height: 32, width: "40%", marginBottom: 16 }}
+        style={{ height: "32px", width: "40%", marginBottom: "16px" }}
         aria-hidden="true"
       />
-      <div class="skeleton" style={{ height: 140, marginBottom: 16 }} aria-hidden="true" />
+      <div class="skeleton" style={{ height: "140px", marginBottom: "16px" }} aria-hidden="true" />
       <GridSkeleton count={6} />
     </div>
   );

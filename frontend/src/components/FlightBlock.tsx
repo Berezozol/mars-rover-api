@@ -59,7 +59,7 @@ function FlightDetails({ rover, n, sol }: { rover: string; n: number; sol: numbe
           <>
             <dt>Details</dt>
             <dd>
-              <span class="skeleton" style={{ display: "block", height: 14, width: "70%" }} />
+              <span class="skeleton" style={{ display: "block", height: "14px", width: "70%" }} />
             </dd>
           </>
         )}

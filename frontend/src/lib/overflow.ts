@@ -7,7 +7,7 @@ const PAD = 6;
  * A horizontally scrolling strip of links: keeps `data-overflow` ("start", "end" or "both"; absent when
  * everything fits) up to date, and scrolls the item with `aria-current` into view when `key` changes.
  */
-export function useOverflowStrip(ref: RefObject<HTMLElement>, key: string): void {
+export function useOverflowStrip(ref: RefObject<HTMLElement | null>, key: string): void {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
