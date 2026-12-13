@@ -233,9 +233,9 @@
 - [x] Образы Docker закрепить по digest (`Dockerfile`; `CADDY_IMAGE`, `POSTGRES_IMAGE` на сервере); `persist-credentials: false` у `actions/checkout` (`devops`) — `cd18071`, `persist-credentials: false` во всех трёх `checkout` в `ci.yml`
 - [ ] Резерв на ноутбуке: `ADMIN_TOKEN` пустой, Funnel выключен; ключ пользователя `deploy` — с паролем или аппаратный (`devops`, владелец)
 - [ ] До включения 20B: отдельная суточная квота писем на сеть или proof-of-work (см. этап 20)
-- [ ] `pip-audit` и `npm audit` — с «ок» владельца (ходят в сеть)
+- [x] `pip-audit` и `npm audit` — с «ок» владельца (ходят в сеть) — 2026-12-13: в рабочем коде уязвимостей нет; `filelock` (группа `tools`) 4.2.12 → 4.5.3; во фронтенде `npm audit fix` (cross-spawn, minimatch через eslint) и `overrides` css-select 7.0.0 / css-what 8.1.0 (цепочка `@preact/preset-vite` → `vite-prerender-plugin`); оба аудита — 0 находок
 - [x] Тест `test_migration_0018_roundtrip_…_ac24` упал один раз в полном параллельном прогоне, отдельно проходит — разобрать (`debugger`) — строки погоды и RAD изолированы в тестах миграций, `544c283`
-- [ ] `CLAUDE.md`: строка «`git commit` и `git push` всегда спрашивают разрешение» расходится с `.claude/settings.json` (`ab6a354`)
+- [x] `CLAUDE.md`: строка «`git commit` и `git push` всегда спрашивают разрешение» расходится с `.claude/settings.json` (`ab6a354`) — 2026-12-13: из `allow` в `.claude/settings.json` убраны `git commit *` и `git push origin stage-*` (файл — у владельца, в коммиты не входит)
 
 ## Отложено до шлифовки
 - [x] Местное время у старых снимков Perseverance (сделано на VPS 2026-11-23, см. этап 19): перезагрузка истории (`backfill --rover perseverance --no-resume`, ~5,8 тыс. запросов к JPL, несколько часов) — ночью или на финальных этапах, с моего «ок» (решение 2026-11-20)
