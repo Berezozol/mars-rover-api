@@ -94,7 +94,8 @@ def main() -> int:
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
                     f"{role} may write only: {zone}. '{rel}' belongs to another role "
-                    "(see .claude/hooks/zone_guard.py). Describe the change you need in your report instead."
+                    "(see .claude/hooks/zone_guard.py). "
+                    "Describe the change you need in your report instead."
                 ),
             }
         },
