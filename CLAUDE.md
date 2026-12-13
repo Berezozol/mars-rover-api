@@ -49,8 +49,8 @@ Python 3.13+, FastAPI, SQLAlchemy 2.0 (async) + asyncpg, Alembic, httpx + tenaci
 
 ## Команда ролей
 - `/stage <N>` — провести этап из `docs/PLAN.md`: план → моё «ок» → `backend-dev` и `qa-engineer` параллельно → прогон → `reviewer` → итог.
-- Роли по отдельности: `@agent-architect` (план этапа, модель данных, черновик контракта, ADR — до разработки), `@agent-backend-dev`, `@agent-qa-engineer`, `@agent-data-engineer` (проверка источников, загрузки, сверка, производительность на полном объёме), `@agent-reviewer`, `@agent-security-reviewer` (безопасность публичного API — перед публичными этапами и после правок ручек, admin, лимитов, развёртывания), `@agent-designer` (наброски фронтенда), `@agent-devops` (CI, образ, развёртывание, дежурство по живому серверу), `@agent-frontend-dev` (фронтенд), `@agent-frontend-qa` (тесты фронтенда и сквозные браузерные тесты), `@agent-tech-writer` (документация для пользователей API на английском), `@agent-debugger` (разбор падения или странного ответа до причины, файлы не меняет).
-- Скиллы: `/release` (выкладка на VPS по SSH и smoke-тест), `/sync-check <rover>` (пробная синхронизация и сверка на базе разработки), `/contract-change` (правка `API.md`/`LEGACY-API.md` → реализация → `openapi.json` → документация), `/record-fixtures <part>` (фикстуры источников), `/budget before|after` (журнал расхода architect и data-engineer), `/commit-msg` (сообщение коммита в принятом формате), `/spec <задача>` (спецификация по шаблону `docs/proposals/_TEMPLATE.md` с пронумерованными критериями приёмки `AC-N`), `/usage-by-role` (расход токенов субагентов по ролям), `/fix-bug <описание>` (исправление дефекта вне этапа: падающий тест → правка → ревью), `/prod-status` (состояние продакшена, только чтение), `/ui-check` (интерфейс глазами: консоль, состояния, 360 px, тёмная тема, скриншоты), `/design-review <экран>` (ревью экрана глазами пользователя скиллом Impeccable: оценки, находки P0–P3, черновики AC; только отчёт в `docs/reviews/`), `/docs-sync` (документы против кода), `/migration-check` (миграция на временной базе), `/perf-check` (время ручек и `EXPLAIN` на полном объёме), `/new-source` (подключение нового источника данных), `/stage-close` (закрытие этапа), `/weekly-report` (недельная сводка), `/retro` (ретро этапа).
+- Роли (`.claude/agents/`, назначение — в описании каждой): `architect`, `backend-dev`, `qa-engineer`, `data-engineer`, `reviewer`, `security-reviewer`, `designer`, `devops`, `frontend-dev`, `frontend-qa`, `tech-writer`, `debugger`.
+- Скиллы (`.claude/skills/`, назначение — в `description` каждого `SKILL.md`): `/release`, `/sync-check`, `/contract-change`, `/record-fixtures`, `/budget`, `/commit-msg`, `/spec`, `/usage-by-role`, `/fix-bug`, `/prod-status`, `/ui-check`, `/design-review`, `/docs-sync`, `/migration-check`, `/perf-check`, `/new-source`, `/stage-close`, `/weekly-report`, `/retro`.
 - Автоматика (`.claude/settings.json`, `.claude/hooks/`, `.claude/tools/`): `git commit` и `git push` всегда спрашивают разрешение; хук `zone_guard` не пускает роль писать за пределы её зоны (ниже); хук `format_on_write` форматирует записанный файл (`ruff format`, prettier во `frontend/`); `.claude/tools/ac_trace.py` и `spec_lint.py` проверяют покрытие критериев приёмки и форму спецификации без токенов.
 
 Цикл разработки (этап или отдельная доработка):
@@ -62,26 +62,14 @@ Python 3.13+, FastAPI, SQLAlchemy 2.0 (async) + asyncpg, Alembic, httpx + tenaci
 Сбой на продакшене — сначала `/prod-status` (только чтение), глубокий разбор — `devops` (раздел «Дежурство»); любые действия, меняющие состояние, — после моего «ок». Дефект вне этапа — `/fix-bug`; закрытие этапа — `/stage-close`.
 
 Владение файлами, чтобы параллельная работа не конфликтовала:
-- `backend-dev` — `app/`, `migrations/`, `pyproject.toml`, `uv.lock`, `docker-compose.yml`, `.env.example`, `alembic.ini`;
-- `qa-engineer` — `tests/`, `scripts/record_fixtures.py`;
+- зоны записи ролей — источник правды `.claude/hooks/zone_guard.py` (`ZONES` и `EXCLUDED`): хук не пускает роль писать за их пределы; при смене владения правь его;
+- тимлид (основная сессия) — `docs/` (кроме зон `architect` и `data-engineer`), `CLAUDE.md`, `.claude/`;
+- `reviewer`, `security-reviewer` и `debugger` — ничего не меняют;
 - агенты не запускают команды в фоне (`run_in_background`): каждое промежуточное уведомление будит основную сессию и стоит токенов;
-- тимлид (основная сессия) — `docs/` (кроме перечисленного ниже), `CLAUDE.md`, `.claude/`;
-- `tech-writer` — `README.md`, `examples/` (тексты, живущие в коде — `/developers`, `/llms.txt`, — готовит в отчёте, вставляет `backend-dev`);
-- `architect` — `docs/ARCHITECTURE.md`, `docs/proposals/`;
-- `data-engineer` — `docs/DATA-SOURCES.md`, `docs/reports/`, `scripts/` (кроме `record_fixtures.py`);
-- `designer` — `design/` (HTML-макеты будущего фронтенда на данных v2);
-- `devops` — `Dockerfile`, `.dockerignore`, `.github/`, `deploy/` (образ, CI, продакшен-развёртывание, бэкапы, мониторинг);
-- `frontend-dev` — `frontend/`, кроме тестов (веб-интерфейс Sol Index на API v2 по макетам из `design/`);
-- `frontend-qa` — `frontend/tests/`, `frontend/e2e/`;
-- `reviewer`, `security-reviewer` и `debugger` — ничего не меняют.
-- Скилл Impeccable (`.claude/skills/impeccable/`, сторонний, Apache 2.0) установлен только текстом: `critique` и `audit`, без `scripts/`. Его программу `impeccable` не запускать, не скачивать и не ставить (`npx`, PATH), в аккаунт impeccable.style не входить, отчёты туда не сохранять — иначе отчёты и скриншоты уходят на их сервер. Вызывать через `/design-review`; скилл только докладывает, правки — `designer` и `frontend-dev` после моего выбора объёма. Запуск — два субагента, дороже обычного ревью.
-- Зоны записи роли зашиты в `.claude/hooks/zone_guard.py` (список по ролям): при смене владения правь и этот список.
+- скилл Impeccable — только через `/design-review`, рамки там.
 
 ## Автономия architect и data-engineer
-- Тимлид запускает `architect` и `data-engineer` сам, без моего «ок» на запуск. Мои «ок» на контракты, запросы к внешним сайтам, коммиты и удаление данных остаются в силе.
-- Исключение (с 2026-11-23): `data-engineer` делает запросы к внешним сайтам по задаче без отдельного «ок» на список, пока запуск укладывается в 5% недельного лимита; защиту сайтов (Cloudflare, капчи) не обходит, личные данные не отправляет, итог — точный список запросов в отчёте.
-- Бюджет: один запуск `architect` или `data-engineer` — не больше 5% недельного лимита токенов. Тимлид смотрит недельный процент до запуска и после отчёта (`/budget before` и `/budget after`; хук напоминает об этом при запуске агента), разницу записывает в журнал расхода (память сессии). Это оценка: в разницу попадает и всё, что шло параллельно.
-- Если запуск очевидно не уложится в 5%, он идёт только после моего «ок». Агент, который перевалил за 5% во время работы, доводит текущую задачу до отчёта, продолжения в том же запуске не получает.
+Тимлид запускает `architect` и `data-engineer` сам, без моего «ок» на запуск, — не больше 5% недельного лимита токенов за запуск; учёт до и после, очевидный перерасход и превышение — `/budget`. Мои «ок» на контракты, запросы к внешним сайтам (исключение для `data-engineer` — в `.claude/agents/data-engineer.md`), коммиты и удаление данных остаются в силе.
 
 ## Git
 Не коммитить и не пушить без моего «ок». В конце этапа предложи сообщение коммита (`/commit-msg`).

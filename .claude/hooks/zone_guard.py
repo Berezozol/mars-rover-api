@@ -1,4 +1,6 @@
-"""PreToolUse hook (Edit|Write): keep sub-agents inside their file zones from CLAUDE.md.
+"""PreToolUse hook (Edit|Write): keep sub-agents inside their file zones.
+
+ZONES and EXCLUDED below are the source of truth for role write zones (CLAUDE.md points here).
 
 The hook payload carries ``agent_type`` only for tool calls made by a sub-agent; calls from
 the lead session (no ``agent_type``) and from roles without a zone list are always allowed.
@@ -92,7 +94,7 @@ def main() -> int:
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
                     f"{role} may write only: {zone}. '{rel}' belongs to another role "
-                    "(see CLAUDE.md). Describe the change you need in your report instead."
+                    "(see .claude/hooks/zone_guard.py). Describe the change you need in your report instead."
                 ),
             }
         },
