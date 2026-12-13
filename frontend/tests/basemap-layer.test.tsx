@@ -297,12 +297,9 @@ describe("AC-12 no description: the map is the map without a basemap", () => {
     ],
   ];
 
-  // buttons of the map itself; the credit line may carry its own "show full text" button on a phone
+  // buttons of the map itself (the credit is plain text now: it has no buttons of its own)
   const controlsOf = () =>
-    screen
-      .getAllByRole("button")
-      .filter((b) => !b.closest("[data-testid=basemap-credit]"))
-      .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
 
   it.each(failures)(
     "%s: no checkbox, credit or tiles, no message; same controls as with a basemap",
@@ -400,14 +397,16 @@ describe("AC-13 a tile that fails to load", () => {
 });
 
 describe("AC-14 the credit", () => {
-  it("shows the text of the description as HTML inside the map, and only while the basemap is on", async () => {
+  it("shows the text of the description as plain text under the map, and only while the basemap is on", async () => {
     openMap("curiosity", ok());
     await waitForTiles();
     const credit = screen.getByTestId("basemap-credit");
     expect(credit.classList.contains("basemap-credit")).toBe(true);
     expect(credit.textContent).toContain(CREDIT);
+    expect(credit.tagName).toBe("P");
     expect(credit.closest("svg")).toBeNull();
-    expect(credit.closest(".mp-wrap")).not.toBeNull();
+    // under the map (basemap-polish AC-1), not inside the map area
+    expect(credit.closest(".mp-wrap")).toBeNull();
     // the unofficial project: credit to the authors, no endorsement
     expect(credit.textContent).not.toMatch(/endors|approv|official/i);
     fireEvent.click(toggle());

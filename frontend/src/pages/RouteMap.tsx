@@ -16,6 +16,7 @@ import {
   centerOn,
   dotsPath,
   fitView,
+  gridLabelsClear,
   highlightRuns,
   km,
   gridLat,
@@ -372,7 +373,6 @@ function RouteMapView({
   const [basemap, setBasemap] = useState<Basemap | null>(null);
   const [basemapOn, setBasemapOn] = useState(readBasemapOn);
   const [brokenTiles, setBrokenTiles] = useState<ReadonlySet<string>>(() => new Set());
-  const [creditOpen, setCreditOpen] = useState(false);
   useEffect(() => {
     const ctl = new AbortController();
     loadBasemap(rover.id, ctl.signal).then((m) => {
@@ -481,17 +481,57 @@ function RouteMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Ctrl/Cmd + wheel zooms; a plain wheel keeps scrolling the page (needs a non-passive listener).
+  // Active map: after a click/tap or keyboard focus. Inactive again on a click outside or blur.
+  const [active, setActive] = useState(false);
+  const activeRef = useRef(false);
+  activeRef.current = active;
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return;
+    const on = () => setActive(true);
+    // Focus counts only after a keyboard event (Tab, or Enter on "Show on map"), not after a mouse click elsewhere.
+    let keyboard = false;
+    const onKey = () => (keyboard = true);
+    const onPointer = () => (keyboard = false);
+    const onFocus = () => {
+      if (keyboard) setActive(true);
+    };
+    const off = (e: Event) => {
+      if (!el.contains(e.target as Node | null)) setActive(false);
+    };
+    const blur = (e: FocusEvent) => {
+      if (!el.contains(e.relatedTarget as Node | null)) setActive(false);
+    };
+    el.addEventListener("pointerdown", on);
+    el.addEventListener("focusin", onFocus);
+    el.addEventListener("focusout", blur);
+    document.addEventListener("pointerdown", off);
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      el.removeEventListener("pointerdown", on);
+      el.removeEventListener("focusin", onFocus);
+      el.removeEventListener("focusout", blur);
+      document.removeEventListener("pointerdown", off);
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
+
+  // Ctrl/Cmd + wheel always zooms; a plain wheel zooms only on an active map and otherwise
+  // scrolls the page (needs a non-passive listener).
   useEffect(() => {
     const el = mapRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey || activeRef.current)) return;
+      if (e.deltaY === 0) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
-      setView((v) =>
-        zoomAt(v, e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top, lowZoom(v)),
-      );
+      // Normalise to px (line x16, page x map height); the step follows the magnitude.
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1);
+      const f = Math.min(2, Math.max(0.5, Math.exp(-dy * 0.002)));
+      setView((v) => zoomAt(v, f, e.clientX - r.left, e.clientY - r.top, lowZoom(v)));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -724,6 +764,15 @@ function RouteMapView({
     return lines;
   }, [view, kx, W, H]);
   const bar = scaleBar(view.ppu);
+  const shownLabels = useMemo(() => {
+    // Reserved zones in SVG px: scale bar + its text (top left), north arrow + N (top right).
+    const textW = scaleLabel(bar.km).length * 6.6;
+    const reserved = [
+      { x: 10, y: 14, w: 8 + Math.max(bar.px, textW), h: 34 },
+      { x: W - 38, y: 10, w: 24, h: 40 },
+    ];
+    return new Set(gridLabelsClear(grid, reserved).map((g) => g.key));
+  }, [grid, bar.km, bar.px, W]);
 
   const shown = hover ?? sel;
   const shownStop = shown !== null ? stops[shown] : null;
@@ -846,6 +895,7 @@ function RouteMapView({
               class="mp-wrap"
               ref={mapRef}
               data-testid="route-map-canvas"
+              data-active={active ? "true" : "false"}
               tabIndex={0}
               role="group"
               aria-roledescription="interactive route map"
@@ -886,16 +936,20 @@ function RouteMapView({
                 {grid.map((g) => (
                   <g key={g.key}>
                     <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
-                    <text class="g-label" x={g.lx} y={g.ly}>
-                      {g.label}
-                    </text>
+                    {shownLabels.has(g.key) && (
+                      <text class="g-label" x={g.lx} y={g.ly}>
+                        {g.label}
+                      </text>
+                    )}
                   </g>
                 ))}
-                {showBasemap && <path class="route-halo" d={baseD} />}
+                {showBasemap && <Halo cls="route-halo" d={baseD} />}
                 <path class="route-base" d={baseD} />
+                {showBasemap && hiD && <Halo cls="route-halo-hi" d={hiD} />}
                 {hiD && <path class="route-hi" d={hiD} />}
-                {showBasemap && <path class="route-halo route-halo-dots" d={dotsBaseD + dotsHiD} />}
+                {showBasemap && <Halo cls="route-halo-dots" d={dotsBaseD} />}
                 <path class="stops-base" d={dotsBaseD} />
+                {showBasemap && dotsHiD && <Halo cls="route-halo-hi-dots" d={dotsHiD} />}
                 {dotsHiD && <path class="stops-hi" d={dotsHiD} />}
                 {hasSamples && showSamples && (
                   <g class="sample-markers">
@@ -947,9 +1001,9 @@ function RouteMapView({
                     </>
                   )}
                 {hover !== null && hover !== sel && stops[hover] && (
-                  <HoverRing view={view} kx={kx} w={stops[hover]!} />
+                  <HoverRing view={view} kx={kx} w={stops[hover]!} basemap={showBasemap} />
                 )}
-                {selected && <SelRing view={view} kx={kx} w={selected} />}
+                {selected && <SelRing view={view} kx={kx} w={selected} halo={showBasemap} />}
                 <g>
                   <path class="scale-line" d={`M14 20V26H${(14 + bar.px).toFixed(1)}V20`} />
                   <text class="scale-text" x="14" y="40">
@@ -957,23 +1011,12 @@ function RouteMapView({
                   </text>
                 </g>
                 <g transform={`translate(${W - 26} 30)`}>
-                  <path d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
+                  <path class="north-arrow" d="M0 -16L6 6L0 2L-6 6Z" fill="var(--text)" />
                   <text class="north" x="0" y="22" text-anchor="middle">
                     N
                   </text>
                 </g>
               </svg>
-              {showBasemap && (
-                <button
-                  type="button"
-                  class={`basemap-credit${creditOpen ? " open" : ""}`}
-                  data-testid="basemap-credit"
-                  aria-expanded={creditOpen}
-                  onClick={() => setCreditOpen((o) => !o)}
-                >
-                  {basemap.credit}
-                </button>
-              )}
               {shownStop && tipPos && (
                 <div
                   class="mp-tip"
@@ -1026,6 +1069,11 @@ function RouteMapView({
                   Photos of sol {selected.sol}
                 </Link>
               </div>
+            )}
+            {showBasemap && (
+              <p class="basemap-credit" data-testid="basemap-credit">
+                {basemap.credit}
+              </p>
             )}
             <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
               {basemap && (
@@ -1096,7 +1144,7 @@ function RouteMapView({
               )}
               <span>
                 {showBasemap ? "Background: orbital imagery." : "Plain background: no imagery."}{" "}
-                Drag to pan, Ctrl + wheel to zoom.
+                Drag to pan; click the map, then scroll to zoom.
               </span>
               <span>Positions: JPL MMGIS map layers.</span>
             </div>
@@ -1374,19 +1422,60 @@ function RouteMapView({
   );
 }
 
-function HoverRing({ view, kx, w }: { view: View; kx: number; w: Waypoint }) {
+function HoverRing({
+  view,
+  kx,
+  w,
+  basemap,
+}: {
+  view: View;
+  kx: number;
+  w: Waypoint;
+  basemap: boolean;
+}) {
   const [x, y] = project(view, kx, w.lon, w.lat);
+  const cx = x.toFixed(1);
+  const cy = y.toFixed(1);
   return (
     <>
-      <circle class="halo" cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" />
+      {basemap ? (
+        <>
+          <circle class="hover-ring-halo halo-light" cx={cx} cy={cy} r="8" />
+          <circle class="hover-ring-halo halo-dark" cx={cx} cy={cy} r="8" />
+        </>
+      ) : (
+        <circle class="halo" cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" />
+      )}
       <circle class="hover-ring" cx={x.toFixed(1)} cy={y.toFixed(1)} r="8" />
     </>
   );
 }
 
-function SelRing({ view, kx, w }: { view: View; kx: number; w: Waypoint }) {
+/** Two-polarity edge (light outside, dark inside) so a line reads on any imagery in either theme. */
+function Halo({ cls, d }: { cls: string; d: string }) {
+  return (
+    <>
+      <path class={`${cls} halo-light`} d={d} />
+      <path class={`${cls} halo-dark`} d={d} />
+    </>
+  );
+}
+
+function SelRing({ view, kx, w, halo }: { view: View; kx: number; w: Waypoint; halo: boolean }) {
   const [x, y] = project(view, kx, w.lon, w.lat);
-  return <circle class="sel-ring" cx={x.toFixed(1)} cy={y.toFixed(1)} r="11" />;
+  const cx = x.toFixed(1);
+  const cy = y.toFixed(1);
+  return (
+    <>
+      {halo && (
+        <>
+          <circle class="sel-ring-halo halo-light" cx={cx} cy={cy} r="11" />
+          <circle class="sel-ring-halo halo-dark" cx={cx} cy={cy} r="11" />
+        </>
+      )}
+      <circle class="sel-ring" cx={cx} cy={cy} r="11" />
+    </>
+  );
 }
 
 /** "Sample sealed here" cards of the selected stop. `by_sol` placements say that they are approximate. */

@@ -316,6 +316,32 @@ export function scaleLabel(km: number): string {
   return km < 0.01 ? `${km} km (${Math.round(km * 1000)} m)` : `${km} km`;
 }
 
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Grid labels that do not overlap any reserved box (SVG px: scale bar and its text, north arrow).
+ * A label box is estimated, not measured: labels are 11px mono text anchored at the start, so the
+ * width is 0.6 em per character (6.6px) and the box spans ascent 9px above to descent 3px below
+ * the baseline `ly`, plus 2px padding on every side.
+ */
+export function gridLabelsClear<T extends { label: string; lx: number; ly: number }>(
+  labels: T[],
+  reserved: Box[],
+): T[] {
+  return labels.filter((l) => {
+    const x = l.lx - 2;
+    const y = l.ly - 11;
+    const w = l.label.length * 6.6 + 4;
+    const h = 16;
+    return !reserved.some((r) => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y);
+  });
+}
+
 // ---------- formatting (distances in km only) ----------
 
 const num = (n: number, d: number) =>

@@ -212,7 +212,7 @@ test.describe("basemap AC-12/AC-14 no description, and the credit", () => {
     await expect(layerImages(page)).toHaveCount(0);
   });
 
-  test("basemap AC-14 the credit is visible inside the map, clear of the buttons, scale bar and legend; gone when the basemap is off", async ({
+  test("basemap AC-14 the credit is visible as plain text under the map, clear of the buttons, scale bar and legend; gone when the basemap is off", async ({
     page,
   }) => {
     await setup(page);
@@ -220,16 +220,13 @@ test.describe("basemap AC-12/AC-14 no description, and the credit", () => {
     const credit = page.getByTestId("basemap-credit");
     await expect(credit).toBeVisible();
     await expect(credit).toContainText("HiRISE");
-    // the full text is always reachable (on a phone the visible line may be shortened)
     expect((await credit.textContent()) ?? "").toContain(CREDIT);
     const c = await rectOf(credit);
     const canvas = await rectOf(page.locator(CANVAS));
-    expect(c.left).toBeGreaterThanOrEqual(canvas.left - 0.5);
-    expect(c.right).toBeLessThanOrEqual(canvas.right + 0.5);
-    expect(c.bottom).toBeLessThanOrEqual(canvas.bottom + 0.5);
-    expect(c.top).toBeGreaterThanOrEqual(canvas.top);
+    // basemap-polish AC-1: under the map area, not on it
+    expect(c.top).toBeGreaterThanOrEqual(canvas.bottom - 0.5);
     const others = page.locator(
-      `${CANVAS} button:not([data-testid=basemap-credit]), .mp-legend, ${CANVAS} svg .scale-text, ${CANVAS} svg .scale-bar`,
+      `${CANVAS} button, .mp-legend, ${CANVAS} svg .scale-text, ${CANVAS} svg .scale-bar`,
     );
     const n = await others.count();
     for (let i = 0; i < n; i++) {
@@ -303,21 +300,8 @@ for (const scheme of ["light", "dark"] as const) {
         await setup(page);
         await openMap(page);
         const svg = page.locator(`${CANVAS} svg`).first();
-        // the halo under the route and the dots, dark in the light theme and light in the dark one
+        // the halo under the route and the dots (its two polarities: basemap-polish AC-6 below)
         await expect(svg.locator("path.route-halo").first()).toBeAttached();
-        const halo = await svg
-          .locator("path.route-halo")
-          .first()
-          .evaluate((e) => getComputedStyle(e).stroke);
-        const line = await svg
-          .locator("path.route-base")
-          .evaluate((e) => getComputedStyle(e).stroke);
-        const lh = luminance(halo);
-        // the halo contrasts with the route line itself ...
-        expect(Math.abs(lh - luminance(line)), `halo ${halo} vs line ${line}`).toBeGreaterThan(0.1);
-        // ... and follows the theme: dark on light, light on dark
-        if (scheme === "light") expect(lh).toBeLessThan(0.3);
-        else expect(lh).toBeGreaterThan(0.5);
         // grid labels keep an outline on top of the imagery
         const labels = svg.locator("text.g-label");
         expect(await labels.count()).toBeGreaterThan(0);
@@ -391,5 +375,530 @@ test.describe("basemap edge cases", () => {
     await expect(page.getByRole("checkbox", { name: /basemap/i })).not.toBeChecked();
     await expect(layerImages(page)).toHaveCount(0);
     expect(t.tiles(), "no tile is requested while the layer is off").toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// docs/proposals/route-map-basemap-polish.md, AC-2, AC-3, AC-6, AC-7 (computed styles), AC-8. Written from the
+// specification. Viewports come from the projects of playwright.config.ts (`mobile` 375 px, `desktop` 1280 px).
+
+type Rover = "curiosity" | "perseverance";
+
+const ROUTES: Record<Rover, ReturnType<typeof stopAt>[]> = {
+  curiosity: GALE,
+  perseverance: [
+    stopAt(10, 1, 0, 77.231, 18.5985),
+    stopAt(20, 2, 4, 77.233, 18.5965),
+    stopAt(30, 3, 8, 77.235, 18.5955),
+    stopAt(40, 4, 12, 77.237, 18.5945),
+  ],
+};
+
+/** The API, the route of `rover` and its basemap (the committed tiles) are intercepted. */
+async function setupRover(page: Page, rover: Rover) {
+  await mockApi(page);
+  await mockRoute(page, rover, ROUTES[rover]);
+  const manifest = makeManifest(rover);
+  await page.route(
+    (url) => url.pathname.startsWith("/tiles/"),
+    async (route: Route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === `/tiles/${rover}.json`) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(manifest),
+        });
+      }
+      const file = tileFileFor(path, rover);
+      if (!file) return route.fulfill({ status: 404, body: "Not found" });
+      return route.fulfill({ status: 200, contentType: "image/webp", body: file });
+    },
+  );
+}
+
+async function openRover(page: Page, rover: Rover, query = "", basemap = true) {
+  await page.goto(`/rovers/${rover}/map${query}`);
+  await expect(page.locator(CANVAS)).toBeVisible();
+  await expect(page.getByRole("table")).toBeVisible();
+  if (basemap) await expect(layerImages(page).first()).toBeAttached();
+  await page.waitForLoadState("networkidle");
+  await settleFrames(page);
+}
+
+async function showView(page: Page, view: "Whole route" | "Latest stop") {
+  await page.locator(".mp-tools").getByRole("button", { name: view }).click();
+  await settleFrames(page);
+}
+
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+const hit = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+/** Rectangles of the visible, non-empty elements matched by `sel`, with a short description for messages. */
+async function boxes(page: Page, sel: string): Promise<{ box: Box; text: string }[]> {
+  return page.locator(sel).evaluateAll((els) =>
+    els
+      .map((e) => {
+        const r = e.getBoundingClientRect();
+        return {
+          box: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+          text: (e.textContent ?? "").trim(),
+          empty: r.width === 0 && r.height === 0,
+        };
+      })
+      .filter((x) => !x.empty),
+  );
+}
+
+/** Screen point of the i-th round stop dot drawn in `path.stops-base` (the stops outside any sol range). */
+async function stopPoint(page: Page, i: number) {
+  const svg = page.locator(`${CANVAS} svg`).first();
+  const d = (await svg.locator("path.stops-base").getAttribute("d")) ?? "";
+  const pts = [...d.matchAll(/M(-?[\d.]+) (-?[\d.]+)h0/g)];
+  const m = pts[i];
+  if (!m) throw new Error(`no stop dot #${i} in "${d}"`);
+  const k = await svg.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    const vb = (e as unknown as SVGSVGElement).viewBox.baseVal;
+    return { left: r.left, top: r.top, sx: r.width / vb.width, sy: r.height / vb.height };
+  });
+  return { x: k.left + Number(m[1]) * k.sx, y: k.top + Number(m[2]) * k.sy };
+}
+
+const ROVERS: Rover[] = ["curiosity", "perseverance"];
+const VIEWS = ["Whole route", "Latest stop"] as const;
+
+test.describe("basemap-polish AC-2 the credit is whole and fits the page", () => {
+  for (const rover of ROVERS) {
+    test(`basemap-polish AC-2 ${rover}: the full credit, no ellipsis, nothing cut off, no horizontal scroll`, async ({
+      page,
+    }) => {
+      await setupRover(page, rover);
+      await openRover(page, rover);
+      const credit = page.getByTestId("basemap-credit");
+      await expect(credit).toBeVisible();
+      expect(((await credit.textContent()) ?? "").trim()).toContain(CREDIT);
+      const m = await credit.evaluate((e) => {
+        const cs = getComputedStyle(e);
+        const r = e.getBoundingClientRect();
+        return {
+          ellipsis: cs.textOverflow === "ellipsis",
+          scrollWidth: e.scrollWidth,
+          clientWidth: e.clientWidth,
+          scrollHeight: e.scrollHeight,
+          clientHeight: e.clientHeight,
+          left: r.left,
+          right: r.right,
+          innerWidth: window.innerWidth,
+        };
+      });
+      expect(m.ellipsis, "no text-overflow: ellipsis").toBe(false);
+      expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+      expect(m.scrollHeight).toBeLessThanOrEqual(m.clientHeight + 1);
+      expect(m.left).toBeGreaterThanOrEqual(0);
+      expect(m.right).toBeLessThanOrEqual(m.innerWidth + 0.5);
+      const o = await horizontalOverflow(page);
+      expect(o.scrollWidth).toBeLessThanOrEqual(o.innerWidth);
+    });
+  }
+});
+
+test.describe("basemap-polish AC-3 the credit covers no label and no latest stop", () => {
+  for (const rover of ROVERS) {
+    for (const view of VIEWS) {
+      test(`basemap-polish AC-3 ${rover}, ${view}`, async ({ page }) => {
+        await setupRover(page, rover);
+        await openRover(page, rover);
+        await showView(page, view);
+        const credit = (await boxes(page, '[data-testid="basemap-credit"]'))[0]!;
+        expect(credit, "the credit is on the page").toBeTruthy();
+        const others = await boxes(
+          page,
+          `${CANVAS} svg text.g-label, ${CANVAS} svg .latest-mark, ${CANVAS} svg text.latest-label`,
+        );
+        expect(others.length, "there is something to compare with").toBeGreaterThan(0);
+        for (const o of others) {
+          expect(hit(credit.box, o.box), `credit overlaps "${o.text}"`).toBe(false);
+        }
+      });
+    }
+  }
+});
+
+/** An element's computed stroke and width, for the first element that matches `sel`. */
+const strokeOf = (page: Page, sel: string) =>
+  page
+    .locator(`${CANVAS} svg ${sel}`)
+    .first()
+    .evaluate((e) => {
+      const cs = getComputedStyle(e);
+      return { stroke: cs.stroke, width: parseFloat(cs.strokeWidth) };
+    });
+
+/** [halo class, class of the line it lies under] */
+const HALOS: [string, string][] = [
+  ["route-halo", "route-base"],
+  ["route-halo-dots", "stops-base"],
+  ["route-halo-hi", "route-hi"],
+  ["route-halo-hi-dots", "stops-hi"],
+  ["sel-ring-halo", "sel-ring"],
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`basemap-polish AC-6 ${scheme} theme`, () => {
+    test.use({ colorScheme: scheme });
+
+    test(`basemap-polish AC-6 ${scheme}: every edge has a light and a dark part and is wide enough; without the basemap the lines are as before`, async ({
+      page,
+    }) => {
+      await setupRover(page, "curiosity");
+      // a range of sols and a selected stop, so that the five kinds of lines are all drawn
+      await openRover(page, "curiosity", "?from_sol=20&to_sol=30&sol=30&site=3&drive=8");
+      // hover a stop outside the range (sol 10) so that the hover ring is drawn too
+      const hp = await stopPoint(page, 0);
+      await page.mouse.move(hp.x, hp.y);
+      await expect(page.locator(`${CANVAS} svg .hover-ring`)).toHaveCount(1);
+      const ALL_HALOS: [string, string][] = [...HALOS, ["hover-ring-halo", "hover-ring"]];
+      for (const [halo, line] of ALL_HALOS) {
+        const light = await strokeOf(page, `.${halo}.halo-light`);
+        const dark = await strokeOf(page, `.${halo}.halo-dark`);
+        expect(
+          luminance(light.stroke) - luminance(dark.stroke),
+          `${halo}: light ${light.stroke} against dark ${dark.stroke}`,
+        ).toBeGreaterThan(0.3);
+        const own = await strokeOf(page, `.${line}`);
+        expect(
+          Math.max(light.width, dark.width),
+          `${halo} is at least 3 px wider than ${line} (${own.width})`,
+        ).toBeGreaterThanOrEqual(own.width + 3 - 0.01);
+      }
+      // the halos come before (under) their lines in the drawing order
+      for (const [halo, line] of ALL_HALOS) {
+        const under = await page.evaluate(
+          ([h, l]) => {
+            const svg = document.querySelector('[data-testid="route-map-canvas"] svg')!;
+            const hs = [...svg.querySelectorAll(`.${h}`)];
+            const ln = svg.querySelector(`.${l}`)!;
+            return hs.every(
+              (x) => x.compareDocumentPosition(ln) & Node.DOCUMENT_POSITION_FOLLOWING,
+            );
+          },
+          [halo, line],
+        );
+        expect(under, `${halo} is drawn under ${line}`).toBe(true);
+      }
+
+      const withMap = {
+        route: await strokeOf(page, ".route-base"),
+        hi: await strokeOf(page, ".route-hi"),
+        dots: await strokeOf(page, ".stops-hi"),
+      };
+      await page.getByRole("checkbox", { name: /basemap/i }).uncheck();
+      await settleFrames(page);
+      await expect(
+        page.locator(`${CANVAS} svg [class*="halo-"], ${CANVAS} svg .route-halo`),
+      ).toHaveCount(0);
+      // the lines themselves do not change; the old plain-map look has no halos at all
+      expect(await strokeOf(page, ".route-base")).toEqual(withMap.route);
+      expect(await strokeOf(page, ".route-hi")).toEqual(withMap.hi);
+      expect(await strokeOf(page, ".stops-hi")).toEqual(withMap.dots);
+    });
+
+    test(`basemap-polish AC-7 ${scheme}: the north arrow and N have an outline of --map-bg painted under the fill; none without the basemap`, async ({
+      page,
+    }) => {
+      await setupRover(page, "curiosity");
+      await openRover(page, "curiosity");
+      const read = () =>
+        page.evaluate(() => {
+          const svg = document.querySelector('[data-testid="route-map-canvas"] svg')!;
+          const probe = document.createElement("i");
+          probe.style.color = "var(--map-bg)";
+          svg.parentElement!.appendChild(probe);
+          const bg = getComputedStyle(probe).color;
+          probe.remove();
+          const n = svg.querySelector("text.north")!;
+          const arrow = n.parentElement!.querySelector("path")!;
+          const f = (e: Element) => {
+            const cs = getComputedStyle(e);
+            return { stroke: cs.stroke, order: cs.paintOrder, width: parseFloat(cs.strokeWidth) };
+          };
+          return { bg, n: f(n), arrow: f(arrow) };
+        });
+      const on = await read();
+      for (const part of [on.n, on.arrow]) {
+        expect(part.stroke).toBe(on.bg);
+        expect(part.order).toMatch(/^stroke/);
+        expect(part.width).toBeGreaterThan(0);
+      }
+      await page.getByRole("checkbox", { name: /basemap/i }).uncheck();
+      await settleFrames(page);
+      const off = await read();
+      for (const part of [off.n, off.arrow]) {
+        expect(part.stroke, "as before: no outline").toBe("none");
+        expect(part.order).toBe("normal");
+      }
+    });
+  });
+}
+
+test.describe("basemap-polish AC-8 the scale never lies on grid labels", () => {
+  for (const rover of ROVERS) {
+    for (const view of VIEWS) {
+      for (const basemap of [true, false]) {
+        test(`basemap-polish AC-8 ${rover}, ${view}, basemap ${basemap ? "on" : "off"}`, async ({
+          page,
+        }) => {
+          await setupRover(page, rover);
+          if (!basemap) await page.addInitScript((k) => localStorage.setItem(k, "off"), KEY);
+          await openRover(page, rover, "", basemap);
+          await showView(page, view);
+          const scale = await boxes(page, `${CANVAS} svg .scale-text, ${CANVAS} svg .scale-line`);
+          expect(scale.length, "scale text and bar are drawn").toBeGreaterThanOrEqual(2);
+          const north = await boxes(page, `${CANVAS} svg text.north, ${CANVAS} svg .north-arrow`);
+          const labels = await boxes(page, `${CANVAS} svg text.g-label`);
+          for (const l of labels) {
+            for (const s of scale) {
+              expect(hit(s.box, l.box), `scale "${s.text}" overlaps grid label "${l.text}"`).toBe(
+                false,
+              );
+            }
+            for (const n of north) {
+              expect(hit(n.box, l.box), `north arrow overlaps grid label "${l.text}"`).toBe(false);
+            }
+          }
+        });
+      }
+    }
+  }
+});
+
+test.describe("basemap-polish AC-9 wheel zoom needs an active map", () => {
+  const routeD = (page: Page) => page.locator(`${CANVAS} svg path.route-base`).getAttribute("d");
+  const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+  /** The pointer goes to an empty spot of the map, then the wheel turns there. */
+  async function overMap(page: Page) {
+    const r = await rectOf(page.locator(CANVAS));
+    const x = (r.left + r.right) / 2;
+    const y = Math.min((r.top + r.bottom) / 2, 600);
+    await page.mouse.move(x, y);
+    return { x, y };
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await setupRover(page, "curiosity");
+    await openRover(page, "curiosity");
+    // the page must be able to scroll for "the wheel scrolls the page" to be observable
+    await page.addStyleTag({ content: "main { padding-bottom: 2000px !important; }" });
+    await page.locator(CANVAS).scrollIntoViewIfNeeded();
+    await settleFrames(page);
+  });
+
+  test("basemap-polish AC-9 inactive: the plain wheel scrolls the page and does not change the scale", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    await overMap(page);
+    const d0 = await routeD(page);
+    const y0 = await scrollY(page);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => scrollY(page)).toBeGreaterThan(y0);
+    expect(await routeD(page)).toBe(d0);
+  });
+
+  test("basemap-polish AC-9 after a click the plain wheel zooms around the cursor, up is closer, the page stays", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    const { x, y } = await overMap(page);
+    await page.mouse.click(x + 1, y + 1);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+    const w0 = Number(await layerImages(page).first().getAttribute("width"));
+    const d0 = await routeD(page);
+    const y0 = await scrollY(page);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(() => routeD(page)).not.toBe(d0);
+    await settleFrames(page);
+    expect(Number(await layerImages(page).first().getAttribute("width"))).toBeGreaterThan(w0);
+    expect(await scrollY(page), "the page did not scroll").toBe(y0);
+    // click outside: inactive again, the wheel scrolls the page
+    await page.getByRole("heading", { level: 1 }).click();
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    await page.mouse.move(x, y);
+    const d1 = await routeD(page);
+    const y1 = await scrollY(page);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => scrollY(page)).toBeGreaterThan(y1);
+    expect(await routeD(page)).toBe(d1);
+  });
+
+  test("basemap-polish AC-9 Tab reaches the map and activates it, Tab away deactivates it", async ({
+    page,
+  }) => {
+    const onCanvas = () =>
+      page.evaluate((sel) => document.activeElement === document.querySelector(sel), CANVAS);
+    let found = false;
+    for (let i = 0; i < 80 && !found; i++) {
+      await page.keyboard.press("Tab");
+      found = await onCanvas();
+    }
+    expect(found, "the map is in the Tab order").toBe(true);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+    let left = false;
+    for (let i = 0; i < 40 && !left; i++) {
+      await page.keyboard.press("Tab");
+      left = await page.evaluate(
+        (sel) => !document.querySelector(sel)!.contains(document.activeElement),
+        CANVAS,
+      );
+    }
+    expect(left, "focus moved out of the map").toBe(true);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+  });
+
+  test("basemap-polish AC-9 Ctrl + wheel zooms even when the map is inactive", async ({ page }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    await overMap(page);
+    const d0 = await routeD(page);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(() => routeD(page)).not.toBe(d0);
+  });
+
+  test("basemap-polish AC-9 a mouse click on a stop on the map selects it and activates the map", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "mouse only");
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    const p = await stopPoint(page, 1);
+    await page.mouse.click(p.x, p.y);
+    await expect(page.getByRole("region", { name: "Selected stop" })).toBeVisible();
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+  });
+
+  test("basemap-polish AC-9 a tap on the map activates it (phone)", async ({ page }) => {
+    test.skip(!isMobile(), "touch only");
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    const p = await stopPoint(page, 1);
+    await page.touchscreen.tap(p.x, p.y);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+  });
+
+  test("basemap-polish AC-9 a drag that starts on the map and ends outside keeps it active and the selection unchanged", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "mouse only");
+    await page.getByRole("button", { name: /^Select stop: sol 20/ }).click();
+    const panel = page.getByRole("region", { name: "Selected stop" });
+    await expect(panel).toBeVisible();
+    const before = await panel.textContent();
+    await page.locator(CANVAS).scrollIntoViewIfNeeded();
+    const r = await rectOf(page.locator(CANVAS));
+    const win = await page.evaluate(() => window.innerHeight);
+    const outsideY = r.bottom + 20 < win ? r.bottom + 20 : Math.max(r.top - 20, 1);
+    await page.mouse.move(r.left + 8, r.bottom - 8 > 0 ? Math.min(r.bottom - 8, win - 2) : 5);
+    await page.mouse.down();
+    await page.mouse.move(r.left + 60, Math.min(r.bottom - 40, win - 2), { steps: 4 });
+    await page.mouse.move(r.left + 60, outsideY, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+    expect(await panel.textContent()).toBe(before);
+  });
+
+  test("basemap-polish AC-9 'Show on map' by mouse leaves the map inactive: the plain wheel scrolls the page", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    await page.locator("section.latest-pos").getByRole("button", { name: "Show on map" }).click();
+    await expect(page.getByRole("region", { name: "Selected stop" })).toBeVisible();
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "false");
+    await overMap(page);
+    const d0 = await routeD(page);
+    const y0 = await scrollY(page);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => scrollY(page)).toBeGreaterThan(y0);
+    expect(await routeD(page)).toBe(d0);
+  });
+
+  test("basemap-polish AC-9 a wheel with deltaY 0 changes nothing; ten tiny wheel events zoom moderately", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    const { x, y } = await overMap(page);
+    await page.mouse.click(x + 1, y + 1);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+    const width = async () => Number(await layerImages(page).first().getAttribute("width"));
+    const fire = (deltaY: number, n: number) =>
+      page.evaluate(
+        ([sel, dy, count, cx, cy]) => {
+          const el = document.querySelector(sel as string)!;
+          let prevented = 0;
+          for (let i = 0; i < (count as number); i++) {
+            const e = new WheelEvent("wheel", {
+              deltaY: dy as number,
+              clientX: cx as number,
+              clientY: cy as number,
+              bubbles: true,
+              cancelable: true,
+            });
+            el.dispatchEvent(e);
+            if (e.defaultPrevented) prevented++;
+          }
+          return prevented;
+        },
+        [CANVAS, deltaY, n, x, y],
+      );
+    const w0 = await width();
+    const d0 = await routeD(page);
+    expect(await fire(0, 1), "deltaY 0 is not prevented").toBe(0);
+    await settleFrames(page);
+    expect(await width()).toBe(w0);
+    expect(await routeD(page)).toBe(d0);
+    await fire(-4, 10);
+    await settleFrames(page);
+    const ratio = (await width()) / w0;
+    expect(ratio).toBeGreaterThan(1);
+    expect(ratio, "far less than ten full 1.25 steps").toBeLessThan(1.3);
+  });
+
+  test("basemap-polish AC-9 the point under the cursor stays under the cursor while zooming", async ({
+    page,
+  }) => {
+    test.skip(isMobile(), "no wheel on a phone");
+    const { x, y } = await overMap(page);
+    await page.mouse.click(x + 1, y + 1);
+    await expect(page.locator(CANVAS)).toHaveAttribute("data-active", "true");
+    const frac = () =>
+      layerImages(page)
+        .first()
+        .evaluate(
+          (e, [cx, cy]) => {
+            const r = e.getBoundingClientRect();
+            return { fx: (cx! - r.left) / r.width, fy: (cy! - r.top) / r.height, w: r.width };
+          },
+          [x, y],
+        );
+    const a = await frac();
+    await page.mouse.wheel(0, -300);
+    await expect.poll(async () => (await frac()).w).toBeGreaterThan(a.w * 1.1);
+    await settleFrames(page);
+    const b = await frac();
+    expect(Math.abs(b.fx - a.fx)).toBeLessThan(0.01);
+    expect(Math.abs(b.fy - a.fy)).toBeLessThan(0.01);
+  });
+
+  test("basemap-polish AC-9 the footer hint tells to click the map and scroll", async ({
+    page,
+  }) => {
+    await expect(page.getByText(/click the map/i)).toContainText(/scroll to zoom/i);
   });
 });

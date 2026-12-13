@@ -515,17 +515,62 @@ input[aria-invalid="true"] {
 .basemap image {
   pointer-events: none;
 }
-/* Outline under the route and stop dots so they read on any imagery (dark in light theme, light in dark). */
-.route-halo {
+/* Two-polarity edge under lines and rings: light outside, dark inside, independent of the theme.
+   Each layer is wider than its line by at least 3px (dark) and 6px (light). */
+.route-halo,
+.route-halo-hi,
+.route-halo-dots,
+.route-halo-hi-dots,
+.sel-ring-halo,
+.hover-ring-halo {
   fill: none;
-  stroke: var(--text);
-  stroke-width: 5;
   stroke-linejoin: round;
   stroke-linecap: round;
-  opacity: 0.75;
 }
-.route-halo-dots {
+.halo-light {
+  stroke: rgb(255 255 255 / 0.9);
+}
+.halo-dark {
+  stroke: rgb(0 0 0 / 0.7);
+}
+.route-halo.halo-light {
   stroke-width: 8;
+}
+.route-halo.halo-dark {
+  stroke-width: 5;
+}
+.route-halo-hi.halo-light,
+.route-halo-dots.halo-light {
+  stroke-width: 10;
+}
+.route-halo-hi.halo-dark,
+.route-halo-dots.halo-dark {
+  stroke-width: 7;
+}
+.route-halo-hi-dots.halo-light {
+  stroke-width: 13;
+}
+.route-halo-hi-dots.halo-dark {
+  stroke-width: 10;
+}
+.sel-ring-halo.halo-light {
+  stroke-width: 8.5;
+}
+.sel-ring-halo.halo-dark {
+  stroke-width: 5.5;
+}
+.hover-ring-halo.halo-light {
+  stroke-width: 7.5;
+}
+.hover-ring-halo.halo-dark {
+  stroke-width: 4.5;
+}
+.has-basemap .north,
+.has-basemap .north-arrow {
+  paint-order: stroke;
+  stroke: var(--map-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
 .has-basemap .g-line {
   stroke: rgb(255 255 255 / 0.35);
@@ -547,32 +592,9 @@ input[aria-invalid="true"] {
   opacity: 0.86;
 }
 .basemap-credit {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  max-width: min(70%, 520px);
   margin: 0;
-  padding: 3px 8px;
-  border: 0;
-  border-top-left-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  color: var(--text);
-  font: inherit;
+  padding: var(--s2) var(--s3) 0;
+  color: var(--text-muted);
   font-size: var(--fs-xs);
-  line-height: 1.35;
-  text-align: left;
-  cursor: pointer;
-}
-@media (max-width: 640px) {
-  /* Short credit on a narrow screen: one line, the full text opens on tap. */
-  .basemap-credit:not(.open) {
-    max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .basemap-credit.open {
-    max-width: 100%;
-  }
+  line-height: 1.4;
 }

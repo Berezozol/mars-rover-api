@@ -5,6 +5,7 @@ import {
   centerOn,
   fitView,
   flattenTraverse,
+  gridLabelsClear,
   highlightRuns,
   km,
   latLabel,
@@ -356,5 +357,35 @@ describe("mini-map and thumbnails", () => {
     // a point far from the route stretches the map: the uncertainty circle shrinks
     const far = miniMapGeometry(traverse(), { lat: 18.5, lon: 77.5 });
     expect(far.uncertaintyPx).toBeLessThan(g.uncertaintyPx);
+  });
+});
+
+describe("gridLabelsClear (route-map-basemap-polish, section 7)", () => {
+  // A label is { label, lx, ly } (its text and the baseline point drawn at); a reserved zone is { x, y, w, h } in
+  // SVG pixels. Only clear cases are asserted: the exact padding of a label box is not part of the contract.
+  const lab = (label: string, lx: number, ly: number) => ({ label, lx, ly });
+  const scale = { x: 0, y: 0, w: 140, h: 50 }; // top-left corner
+  const north = { x: 540, y: 0, w: 60, h: 50 }; // top-right corner
+
+  it("keeps labels away from the reserved zones, in order", () => {
+    const labels = [lab("4.6°S", 6, 200), lab("137.2°E", 300, 434), lab("137.3°E", 500, 434)];
+    expect(gridLabelsClear(labels, [scale, north])).toEqual(labels);
+  });
+
+  it("drops labels that lie in the scale corner or under the north arrow", () => {
+    const keep = lab("4.7°S", 6, 220);
+    const out = gridLabelsClear(
+      [lab("4.6°S", 6, 40), keep, lab("4.5°S", 560, 30), lab("137.4°E", 70, 30)],
+      [scale, north],
+    );
+    expect(out).toEqual([keep]);
+  });
+
+  it("no reserved zones or no labels: nothing changes, input is not mutated", () => {
+    const labels = [lab("a", 1, 1), lab("b", 2, 2)];
+    const copy = JSON.parse(JSON.stringify(labels));
+    expect(gridLabelsClear(labels, [])).toEqual(labels);
+    expect(gridLabelsClear([], [scale])).toEqual([]);
+    expect(labels).toEqual(copy);
   });
 });
