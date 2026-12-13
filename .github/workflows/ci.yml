@@ -16,7 +16,7 @@ concurrency:
 env:
   UV_VERSION: "0.13.8"
   # Same Python as the production image (Dockerfile).
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.15"
   # Same Node major as the frontend stage of the Dockerfile.
   NODE_VERSION: "26"
 

@@ -23,7 +23,7 @@ Contents:
 docker build -t mars-rover-api .
 ```
 
-The image: `python:3.13.18-slim-trixie` (pinned by digest), runtime dependencies only (`uv sync --frozen --no-dev`),
+The image: `python:3.15.2-slim-trixie` (pinned by digest), runtime dependencies only (`uv sync --frozen --no-dev`),
 non-root user `app` (uid 10001), port 8000, `HEALTHCHECK` on `/health` (unhealthy when the
 database is unreachable; uvicorn's own saturation 503 does not count, see "Edge limits"). Base
 images are pinned by digest; how to update one is in "Pin images" and the comment at the top of the
