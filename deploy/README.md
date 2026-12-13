@@ -587,7 +587,13 @@ reach the server only through `update.sh`, which also creates `/srv/mars/tiles`.
 that contains this change goes first (`/release`, which recreates the Caddy container: a few
 seconds without HTTPS), then the tiles are published. Publishing before it works too (the files
 land in `/srv/mars/tiles`), but nothing serves them until the release. Later versions need no
-release: copy, publish.
+release: copy, publish. `update.sh` runs `docker compose up -d caddy`, and Compose recreates a
+container whose configuration (here the volumes) changed, so the release that adds the mount
+recreates Caddy by itself.
+
+If `/srv/mars/tiles` was created by Docker (root-owned, empty; this happens when a stack starts
+before `update.sh` has made the directory), remove it with `rmdir /srv/mars/tiles` (as `deploy`,
+who owns `/srv/mars`; it refuses a non-empty directory) and let `update.sh` recreate it as `deploy`.
 
 **Publishing a version** (from Windows, PowerShell; the archive is not secret but large, up to
 ~200 MB per rover):
