@@ -4,7 +4,7 @@
 Run with: uv run --no-project python scripts/basemap_build.py <action> [options]
 
 Actions
-  build     warp + cut tiles for --rover (curiosity | perseverance | all), write
+  build     (--profile v1|v2, --stage all|clean|z57|z8|z04|manifest, --part k/n) warp + cut tiles for --rover (curiosity | perseverance | all), write
             tiles/{rover}.json and tiles/v<N>/SHA256SUMS (paths relative to v<N>/)
   verify    description vs files vs SHA256SUMS (AC-1, AC-4 numbers)
   ac2       2000 random points within 1 km of traverse vertices (AC-2) + uncovered stretches
@@ -152,6 +152,19 @@ def main() -> int:
     ap.add_argument("--built", default=datetime.now(UTC).strftime("%Y-%m-%d"))
     ap.add_argument("--out", type=Path, default=BASE / "out")
     ap.add_argument("--no-current", action="store_true", help="do not touch tiles/<rover>.json")
+    ap.add_argument(
+        "--profile",
+        default="v1",
+        choices=["v1", "v2"],
+        help="v1: z0-z7, corridor +-1 km (default, reproduces v1); v2: full footprint z0-z7 + z8 in the corridor",
+    )
+    ap.add_argument(
+        "--stage",
+        default="all",
+        choices=["all", "clean", "z57", "z8", "z04", "manifest"],
+        help="build in pieces (each docker run stays under 10 minutes): clean, z57, z8, z04, manifest",
+    )
+    ap.add_argument("--part", default="0/1", help="k/n: k-th block of n chunks (z57, z8)")
     ap.add_argument("--use-msr", default="1", choices=["0", "1"])
     ap.add_argument("--vrt-order", default="msr_then_trn", choices=["msr_then_trn", "trn_then_msr"])
     ap.add_argument("--half-px", type=int, default=240)
@@ -159,7 +172,7 @@ def main() -> int:
     args = ap.parse_args()
     rovers = ROVERS if args.rover == "all" else [args.rover]
     out: Path = args.out.resolve()
-    env = {"USE_MSR": args.use_msr, "VRT_ORDER": args.vrt_order}
+    env = {"USE_MSR": args.use_msr, "VRT_ORDER": args.vrt_order, "BASEMAP_PROFILE": args.profile}
     v = str(args.version)
 
     if args.action == "build":
@@ -174,12 +187,18 @@ def main() -> int:
                 str(args.quality),
                 "--built",
                 args.built,
+                "--stage",
+                args.stage,
+                "--part",
+                args.part,
             ]
             if args.no_current:
                 cmd.append("--no-current")
             rc = docker_job(cmd, out, env)
             if rc:
                 return rc
+        if args.stage not in ("all", "manifest"):
+            return 0
         return docker_job(["sums", "--version", v], out, env)
     if args.action in ("verify", "ac2", "ac3"):
         extra = ["--half-px", str(args.half_px), "--at", *args.at] if args.action == "ac3" else []

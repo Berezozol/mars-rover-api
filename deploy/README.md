@@ -631,9 +631,26 @@ ssh deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v1"
 Browsers hold the old descriptions only until they revalidate (`no-cache`), and tiles of both
 versions live at different URLs, so nothing is stale.
 
-**Cleanup.** `publish-tiles.sh v2 --prune` removes every version except the published one and
-the one(s) the descriptions pointed to before (current + previous). `host-check.sh` raises an
-alert when `/srv/mars/tiles` exceeds `TILES_MAX_MB` (1024).
+**Large archives (hundreds of MB).** Windows OpenSSH has `scp` only (no `rsync`), so use `scp` as
+above. An interrupted copy is simply repeated from the start: the script deletes the archive from
+`/srv/mars/incoming/` only after a successful publish, and a half-copied file is rejected (bad
+tar or sums) with the site unchanged. Before publishing, compare the hashes:
+
+```
+Get-FileHash -Algorithm SHA256 data\basemap\out\tiles-v2.tar
+C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "sha256sum /srv/mars/incoming/tiles-v2.tar"
+```
+
+Run `publish-tiles.sh v2` only when the two values are equal (case aside).
+
+**Cleanup.** `publish-tiles.sh v<N> --prune` removes every version directory except the published
+one and the version(s) the descriptions pointed to before this run (current + previous). So
+publishing v2 with `--prune` while v1 is live keeps v1 (it becomes "previous", the rollback
+target); v1 is removed only by a later publish, e.g. `publish-tiles.sh v3 --prune` keeps v3 and v2
+and deletes v1. Re-running v2 does not change `previous`. To free v1 earlier, accept losing the
+rollback and delete it by hand: `rm -rf /srv/mars/tiles/v1`. `host-check.sh` raises an alert when
+`/srv/mars/tiles` exceeds `TILES_MAX_MB` (4096; two versions of ~0.7 GB side by side plus
+headroom; override it in the environment of the check).
 
 **Checks** (from outside; `<z>/<x>/<y>` of an existing tile from `v1/SHA256SUMS`): tile `200`,
 `content-type: image/webp`, `cache-control: public, max-age=31536000, immutable`, no

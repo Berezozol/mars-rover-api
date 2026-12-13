@@ -32,7 +32,15 @@ gdal.SetConfigOption("GDAL_CACHEMAX", "2048")
 R_MARS = 3396190.0
 M_PER_DEG = R_MARS * math.pi / 180.0  # metres per degree on the source sphere
 TILE = 512
-ZMAX = 7
+# Build profile (env BASEMAP_PROFILE, set by basemap_build.py --profile):
+#   v1  z0..z7, z5..z7 in the +-1 km corridor, z0..z4 over route bbox + 3 km (default, unchanged)
+#   v2  z0..z7 over the full footprint of the sources, plus z8 (0.25 m/px) in the +-1 km corridor
+PROFILE = os.environ.get("BASEMAP_PROFILE", "v1")
+if PROFILE not in ("v1", "v2"):
+    raise SystemExit(f"unknown BASEMAP_PROFILE {PROFILE!r}")
+FULL = PROFILE == "v2"
+ZREF = 7  # grid is defined from z7 (0.5 m/px); finer levels halve it
+ZMAX = 8 if FULL else 7
 CORRIDOR_M = 1000.0
 SNAP_M = 10.0  # traverse vertices are snapped to a 10 m grid before the corridor mask is stamped
 MASK_M = 1010.0  # 1000 m + 7.1 m snapping + 1.4 m pixel quantisation + margin
@@ -100,18 +108,22 @@ def load_vertices(path: str) -> np.ndarray:
 class Grid:
     """Degree grid of ADR-2: one origin per rover, dlat/dlon per level, 2x2 nesting."""
 
-    def __init__(self, pts: np.ndarray):
+    def __init__(self, pts: np.ndarray, extent: tuple | None = None):
+        """``extent`` (min_lon, max_lon, min_lat, max_lat): widen the origin so that no tile index is negative."""
         lon, lat = pts[:, 0], pts[:, 1]
         self.lat_ref = round(float((lat.min() + lat.max()) / 2), 2)
         cl = math.cos(math.radians(self.lat_ref))
         self.cos = cl
         m3 = BOX_M / M_PER_DEG
-        self.olon = round(math.floor((lon.min() - m3 / cl) * 100) / 100, 2)
-        self.olat = round(math.ceil((lat.max() + m3) * 100) / 100, 2)
+        w0, n0 = float(lon.min()) - m3 / cl, float(lat.max()) + m3
+        if extent is not None:
+            w0, n0 = min(w0, extent[0] - m3 / cl), max(n0, extent[3] + m3)
+        self.olon = round(math.floor(w0 * 100) / 100, 2)
+        self.olat = round(math.ceil(n0 * 100) / 100, 2)
         d7 = float(f"{0.5 / M_PER_DEG:.12g}")
         l7 = float(f"{d7 / cl:.12g}")
-        self.dlat = {z: d7 * 2 ** (ZMAX - z) for z in range(ZMAX + 1)}
-        self.dlon = {z: l7 * 2 ** (ZMAX - z) for z in range(ZMAX + 1)}
+        self.dlat = {z: d7 * 2 ** (ZREF - z) for z in range(ZMAX + 1)}
+        self.dlon = {z: l7 * 2 ** (ZREF - z) for z in range(ZMAX + 1)}
         self.lon_min, self.lon_max = float(lon.min()), float(lon.max())
         self.lat_min, self.lat_max = float(lat.min()), float(lat.max())
         self.m3_lat, self.m3_lon = m3, m3 / cl
@@ -254,19 +266,43 @@ def rows_of(tiles: set) -> dict:
     return rows
 
 
+def full_chunks(g: Grid, cov) -> list[tuple[int, int]]:
+    """z5 tiles (1024 m) touching the source footprint box, row-major (keeps the GDAL block cache warm)."""
+    w5, h5 = TILE * g.dlon[5], TILE * g.dlat[5]
+    x0, x1 = int(math.floor((cov[0] - g.olon) / w5)), int(math.floor((cov[1] - g.olon) / w5))
+    y0, y1 = int(math.floor((g.olat - cov[3]) / h5)), int(math.floor((g.olat - cov[2]) / h5))
+    return [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
+
+
+def pick_part(items: list, part: str) -> list:
+    """``part`` 'k/n': k-th contiguous block of n (0-based)."""
+    k, n = (int(v) for v in part.split("/"))
+    return items[len(items) * k // n : len(items) * (k + 1) // n]
+
+
+def stats_from_disk(st: Stats, tiles_root: str) -> None:
+    for p in glob.glob(f"{tiles_root}/*/*/*.webp"):
+        z, x, y = p.replace("\\", "/").rsplit("/", 3)[1:]
+        st.tiles[int(z)].add((int(x), int(y[:-5])))
+        st.bytes[int(z)] += os.path.getsize(p)
+
+
 def do_build(a) -> None:
-    rover, ver = a.rover, a.version
+    rover, ver, stage = a.rover, a.version, a.stage
     pts = load_vertices(TRAVERSE[rover])
-    g = Grid(pts)
     work = f"/work/{rover}"
-    shutil.rmtree(work, ignore_errors=True)
-    os.makedirs(work)
     tiles_root = f"/out/tiles/v{ver}/{rover}"
-    shutil.rmtree(tiles_root, ignore_errors=True)
+    if stage in ("all", "clean"):
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(tiles_root, ignore_errors=True)
+    os.makedirs(work, exist_ok=True)
+    if stage == "clean":
+        return
     src = source_dataset(rover, work)
     cov = dataset_bounds(src)
-    print(json.dumps({"rover": rover, "grid_lat_ref": g.lat_ref, "origin": [g.olon, g.olat],
-                      "source_bounds": cov, "sources": source_paths(rover)}), flush=True)  # fmt: skip
+    g = Grid(pts, cov if FULL else None)
+    print(json.dumps({"rover": rover, "profile": PROFILE, "stage": stage, "grid_lat_ref": g.lat_ref,
+                      "origin": [g.olon, g.olat], "source_bounds": cov, "sources": source_paths(rover)}), flush=True)  # fmt: skip
     st = Stats()
     t0 = time.time()
 
@@ -276,84 +312,127 @@ def do_build(a) -> None:
         n = write_webp(f"{tiles_root}/{z}/{x}/{y}.webp", rgb, al, a.quality)
         st.add(z, x, y, n, al)
 
-    # --- z5..z7: corridor, chunk = one z5 tile (2048 x 2048 px at z7)
-    mask, tx0, ty0 = build_mask(g, pts)
-    print(
-        f"mask {mask.shape}, {int(mask.sum())} px at 2 m/px, {time.time() - t0:.0f} s", flush=True
-    )
-    chunks = []
-    for by in range(mask.shape[0] // TILE):
-        for bx in range(mask.shape[1] // TILE):
-            if mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE].any():
-                chunks.append((tx0 + bx, ty0 + by, bx, by))
-    print(f"{len(chunks)} z5 chunks", flush=True)
-    for n, (x5, y5, bx, by) in enumerate(chunks):
-        rgb, al = warp_window(src, g, 7, x5 * 2048, y5 * 2048, 2048, 2048, "NONE")
-        m = mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE]
-        al = np.where(np.repeat(np.repeat(m, 4, axis=0), 4, axis=1), al, 0).astype(np.uint8)
-        level = {7: (rgb, al)}
-        level[6] = down2(*level[7])
-        level[5] = down2(*level[6])
-        for z in (7, 6, 5):
-            c, k = level[z]
-            per = 1 << (z - 5)
-            for j in range(per):
-                for i in range(per):
-                    sl = (slice(j * TILE, (j + 1) * TILE), slice(i * TILE, (i + 1) * TILE))
-                    emit(z, x5 * per + i, y5 * per + j, c[:, sl[0], sl[1]], k[sl])
-        if n % 10 == 0:
-            print(f"  chunk {n + 1}/{len(chunks)} ({time.time() - t0:.0f} s)", flush=True)
+    # corridor mask (z5 grid, 2 m/px): z5..z7 in v1, z8 in v2
+    mask = tx0 = ty0 = None
+    if stage in ("all", "z57", "z8") and (not FULL or stage in ("all", "z8")):
+        mask, tx0, ty0 = build_mask(g, pts)
+        print(
+            f"mask {mask.shape}, {int(mask.sum())} px at 2 m/px, {time.time() - t0:.0f} s",
+            flush=True,
+        )
 
-    # --- z0..z4: bbox + 3 km clipped to the source, one warp at 4 m/px
-    bw = max(g.lon_min - g.m3_lon, cov[0])
-    be = min(g.lon_max + g.m3_lon, cov[1])
-    bs = max(g.lat_min - g.m3_lat, cov[2])
-    bn = min(g.lat_max + g.m3_lat, cov[3])
-    gx0 = int(math.floor((bw - g.olon) / g.dlon[4]))
-    gx1 = int(math.ceil((be - g.olon) / g.dlon[4]))
-    gy0 = int(math.floor((g.olat - bn) / g.dlat[4]))
-    gy1 = int(math.ceil((g.olat - bs) / g.dlat[4]))
-    w4, h4 = gx1 - gx0, gy1 - gy0
-    rgb4, al4 = warp_window(src, g, 4, gx0, gy0, w4, h4, "AUTO")
-    print(f"z4 raster {w4}x{h4} ({time.time() - t0:.0f} s)", flush=True)
-    cur: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
-    for ty in range(gy0 // TILE, (gy1 - 1) // TILE + 1):
-        for tx in range(gx0 // TILE, (gx1 - 1) // TILE + 1):
-            c = np.zeros((3, TILE, TILE), np.uint8)
-            k = np.zeros((TILE, TILE), np.uint8)
-            xa, ya = max(tx * TILE, gx0), max(ty * TILE, gy0)
-            xb, yb = min((tx + 1) * TILE, gx1), min((ty + 1) * TILE, gy1)
-            c[:, ya - ty * TILE : yb - ty * TILE, xa - tx * TILE : xb - tx * TILE] = rgb4[
-                :, ya - gy0 : yb - gy0, xa - gx0 : xb - gx0
-            ]
-            k[ya - ty * TILE : yb - ty * TILE, xa - tx * TILE : xb - tx * TILE] = al4[
-                ya - gy0 : yb - gy0, xa - gx0 : xb - gx0
-            ]
-            cur[(tx, ty)] = (c, k)
-    for z in (4, 3, 2, 1, 0):
-        for (x, y), (c, k) in sorted(cur.items()):
-            emit(z, x, y, c, k)
-        if z == 0:
-            break
-        nxt_keys = sorted({(x // 2, y // 2) for x, y in cur})
-        nxt = {}
-        for px_, py_ in nxt_keys:
-            cc = np.zeros((3, 2 * TILE, 2 * TILE), np.uint8)
-            kk = np.zeros((2 * TILE, 2 * TILE), np.uint8)
-            for dj in (0, 1):
-                for di in (0, 1):
-                    t = cur.get((2 * px_ + di, 2 * py_ + dj))
-                    if t is not None:
-                        cc[:, dj * TILE : (dj + 1) * TILE, di * TILE : (di + 1) * TILE] = t[0]
-                        kk[dj * TILE : (dj + 1) * TILE, di * TILE : (di + 1) * TILE] = t[1]
-            nxt[(px_, py_)] = down2(cc, kk)
-        cur = nxt
+    def corridor_chunks():
+        out = []
+        for by in range(mask.shape[0] // TILE):
+            for bx in range(mask.shape[1] // TILE):
+                if mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE].any():
+                    out.append((tx0 + bx, ty0 + by, bx, by))
+        return out
+
+    # --- z5..z7: chunk = one z5 tile (2048 x 2048 px at z7). v1: corridor only; v2: whole footprint
+    if stage in ("all", "z57"):
+        chunks = [(x, y, None, None) for x, y in full_chunks(g, cov)] if FULL else corridor_chunks()
+        print(f"{len(chunks)} z5 chunks", flush=True)
+        chunks = pick_part(chunks, a.part)
+        print(f"{len(chunks)} z5 chunks in part {a.part}", flush=True)
+        for n, (x5, y5, bx, by) in enumerate(chunks):
+            rgb, al = warp_window(src, g, 7, x5 * 2048, y5 * 2048, 2048, 2048, "NONE")
+            if al.max() == 0:
+                continue
+            if bx is not None:
+                m = mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE]
+                al = np.where(np.repeat(np.repeat(m, 4, axis=0), 4, axis=1), al, 0).astype(np.uint8)
+            level = {7: (rgb, al)}
+            level[6] = down2(*level[7])
+            level[5] = down2(*level[6])
+            for z in (7, 6, 5):
+                c, k = level[z]
+                per = 1 << (z - 5)
+                for j in range(per):
+                    for i in range(per):
+                        sl = (slice(j * TILE, (j + 1) * TILE), slice(i * TILE, (i + 1) * TILE))
+                        emit(z, x5 * per + i, y5 * per + j, c[:, sl[0], sl[1]], k[sl])
+            if n % 10 == 0:
+                print(f"  chunk {n + 1}/{len(chunks)} ({time.time() - t0:.0f} s)", flush=True)
+
+    # --- z8 (v2): corridor only, native 0.25 m/px, chunk = one z5 tile (4096 x 4096 px at z8)
+    if FULL and stage in ("all", "z8"):
+        chunks = pick_part(corridor_chunks(), a.part)
+        print(f"{len(chunks)} z8 chunks in part {a.part}", flush=True)
+        for n, (x5, y5, bx, by) in enumerate(chunks):
+            rgb, al = warp_window(src, g, 8, x5 * 4096, y5 * 4096, 4096, 4096, "NONE")
+            m = mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE]
+            al = np.where(np.repeat(np.repeat(m, 8, axis=0), 8, axis=1), al, 0).astype(np.uint8)
+            for j in range(8):
+                for i in range(8):
+                    sl = (slice(j * TILE, (j + 1) * TILE), slice(i * TILE, (i + 1) * TILE))
+                    emit(8, x5 * 8 + i, y5 * 8 + j, rgb[:, sl[0], sl[1]], al[sl])
+            if n % 10 == 0:
+                print(f"  z8 chunk {n + 1}/{len(chunks)} ({time.time() - t0:.0f} s)", flush=True)
+
+    # --- z0..z4: v1 bbox + 3 km clipped to the source; v2 the whole source box. One warp at 4 m/px
+    if stage in ("all", "z04"):
+        if FULL:
+            bw, be, bs, bn = cov
+        else:
+            bw = max(g.lon_min - g.m3_lon, cov[0])
+            be = min(g.lon_max + g.m3_lon, cov[1])
+            bs = max(g.lat_min - g.m3_lat, cov[2])
+            bn = min(g.lat_max + g.m3_lat, cov[3])
+        gx0 = int(math.floor((bw - g.olon) / g.dlon[4]))
+        gx1 = int(math.ceil((be - g.olon) / g.dlon[4]))
+        gy0 = int(math.floor((g.olat - bn) / g.dlat[4]))
+        gy1 = int(math.ceil((g.olat - bs) / g.dlat[4]))
+        w4, h4 = gx1 - gx0, gy1 - gy0
+        rgb4, al4 = warp_window(src, g, 4, gx0, gy0, w4, h4, "AUTO")
+        print(f"z4 raster {w4}x{h4} ({time.time() - t0:.0f} s)", flush=True)
+        cur: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+        for ty in range(gy0 // TILE, (gy1 - 1) // TILE + 1):
+            for tx in range(gx0 // TILE, (gx1 - 1) // TILE + 1):
+                c = np.zeros((3, TILE, TILE), np.uint8)
+                k = np.zeros((TILE, TILE), np.uint8)
+                xa, ya = max(tx * TILE, gx0), max(ty * TILE, gy0)
+                xb, yb = min((tx + 1) * TILE, gx1), min((ty + 1) * TILE, gy1)
+                c[:, ya - ty * TILE : yb - ty * TILE, xa - tx * TILE : xb - tx * TILE] = rgb4[
+                    :, ya - gy0 : yb - gy0, xa - gx0 : xb - gx0
+                ]
+                k[ya - ty * TILE : yb - ty * TILE, xa - tx * TILE : xb - tx * TILE] = al4[
+                    ya - gy0 : yb - gy0, xa - gx0 : xb - gx0
+                ]
+                cur[(tx, ty)] = (c, k)
+        for z in (4, 3, 2, 1, 0):
+            for (x, y), (c, k) in sorted(cur.items()):
+                emit(z, x, y, c, k)
+            if z == 0:
+                break
+            nxt_keys = sorted({(x // 2, y // 2) for x, y in cur})
+            nxt = {}
+            for px_, py_ in nxt_keys:
+                cc = np.zeros((3, 2 * TILE, 2 * TILE), np.uint8)
+                kk = np.zeros((2 * TILE, 2 * TILE), np.uint8)
+                for dj in (0, 1):
+                    for di in (0, 1):
+                        t = cur.get((2 * px_ + di, 2 * py_ + dj))
+                        if t is not None:
+                            cc[:, dj * TILE : (dj + 1) * TILE, di * TILE : (di + 1) * TILE] = t[0]
+                            kk[dj * TILE : (dj + 1) * TILE, di * TILE : (di + 1) * TILE] = t[1]
+                nxt[(px_, py_)] = down2(cc, kk)
+            cur = nxt
+
+    if stage not in ("all", "manifest"):
+        print(
+            json.dumps({"stage": stage, "part": a.part, "seconds": round(time.time() - t0)}),
+            flush=True,
+        )
+        return
+    if stage == "manifest":
+        stats_from_disk(st, tiles_root)
 
     # --- manifest, stats
     levels = []
     for z in range(ZMAX + 1):
         levels.append({
-            "z": z, "m_per_px": 0.5 * 2 ** (ZMAX - z), "dlat": g.dlat[z], "dlon": g.dlon[z],
+            "z": z, "m_per_px": 0.5 * 2 ** (ZREF - z), "dlat": g.dlat[z], "dlon": g.dlon[z],
             "rows": rows_of(st.tiles[z]),
         })  # fmt: skip
     manifest = {
@@ -397,8 +476,13 @@ def do_sums(a) -> None:
     print(f"SHA256SUMS: {len(lines)} files")
 
 
+VERSION = 1  # set from --version; a version built with --no-current keeps its descriptions in v<N>/.manifests/
+
+
 def manifest_of(rover: str) -> dict:
-    return json.loads(Path(f"/out/tiles/{rover}.json").read_text(encoding="utf-8"))
+    saved = Path(f"/out/tiles/v{VERSION}/.manifests/{rover}.json")
+    path = saved if saved.is_file() else Path(f"/out/tiles/{rover}.json")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def iter_tiles(m: dict):
@@ -425,7 +509,7 @@ def do_verify(a) -> None:
         if m["base"] != f"v{a.version}/{rover}":
             errs.append(f"base {m['base']}")
         zs = [lv["z"] for lv in m["levels"]]
-        if zs != list(range(8)):
+        if zs != list(range(ZMAX + 1)):
             errs.append(f"levels {zs}")
         base = Path(f"/out/tiles/{m['base']}")
         listed = set()
@@ -770,6 +854,10 @@ def main() -> None:
     b.add_argument("--quality", type=int, default=70)
     b.add_argument("--built", required=True)
     b.add_argument("--no-current", action="store_true")
+    b.add_argument(
+        "--stage", default="all", choices=["all", "clean", "z57", "z8", "z04", "manifest"]
+    )
+    b.add_argument("--part", default="0/1", help="k/n: k-th block of n of the z5 chunks (z57, z8)")
     for name in ("verify", "ac2", "ac3", "sums"):
         s = sub.add_parser(name)
         s.add_argument("--rovers", nargs="+", default=["curiosity", "perseverance"])
@@ -781,6 +869,8 @@ def main() -> None:
     s = sub.add_parser("info")
     s.add_argument("paths", nargs="+")
     args = ap.parse_args()
+    global VERSION
+    VERSION = getattr(args, "version", 1)
     {"build": do_build, "verify": do_verify, "ac2": do_ac2, "ac3": do_ac3, "sums": do_sums,
      "seam": do_seam, "info": do_info}[args.mode](args)  # fmt: skip
 
