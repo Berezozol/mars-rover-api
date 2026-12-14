@@ -37,7 +37,7 @@ def main() -> int:
     if path.suffix == ".py":
         uv = shutil.which("uv")
         if uv:
-            run([uv, "run", "--quiet", "ruff", "format", str(path)], root)
+            run([uv, "run", "--frozen", "--no-sync", "--quiet", "ruff", "format", str(path)], root)
     elif path.suffix in PRETTIER_SUFFIXES and "frontend" in parts:
         frontend = root / "frontend"
         npx = shutil.which("npx")

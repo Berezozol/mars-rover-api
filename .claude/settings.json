@@ -16,6 +16,14 @@
       "Bash(git commit *)",
       "Bash(git push origin stage-*)",
       "Bash(git push -u origin stage-*)"
+    ],
+    "ask": [
+      "Edit(/.claude/hooks/**)",
+      "Write(/.claude/hooks/**)",
+      "Edit(/.claude/settings.json)",
+      "Write(/.claude/settings.json)",
+      "Edit(/.claude/tools/**)",
+      "Write(/.claude/tools/**)"
     ]
   },
   "hooks": {
@@ -31,7 +39,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",

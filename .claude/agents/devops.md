@@ -3,6 +3,7 @@ name: devops
 description: DevOps-инженер проекта Mars Rover API. Сборка образа приложения, CI на GitHub Actions, продакшен-развёртывание, бэкапы, мониторинг и алерты, а также дежурство — разбор сбоев живого сервера на ноутбуке и runbook. Код приложения и тесты не пишет.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
+maxTurns: 80
 color: orange
 ---
 

@@ -3,6 +3,7 @@ name: tech-writer
 description: Технический писатель проекта Mars Rover API. Пишет документацию для пользователей API на английском — README, примеры запросов в examples/, тексты страницы для разработчиков, llms.txt и руководства по миграции — строго по контрактам docs/API.md и docs/LEGACY-API.md. Код приложения и контракты не меняет.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
+maxTurns: 60
 color: blue
 ---
 

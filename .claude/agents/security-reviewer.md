@@ -3,6 +3,7 @@ name: security-reviewer
 description: Ревьюер безопасности проекта Mars Rover API. Используй перед публичными этапами и после изменений в ручках, admin, лимитах, раздаче статики, образе или развёртывании — ищет уязвимости и утечки в публичном API и сайте (VPS за Caddy, api.solindex.net и solindex.net). Файлы не меняет.
 tools: Read, Grep, Glob, Bash
 model: opus
+maxTurns: 40
 color: red
 ---
 

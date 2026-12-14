@@ -3,6 +3,7 @@ name: frontend-qa
 description: QA-инженер фронтенда Sol Index. Пишет тесты в frontend/tests/ и сквозные браузерные тесты в frontend/e2e/ по контракту v2 (docs/API.md) и макетам из design/ — параллельно с frontend-dev, не по реализации. Код фронтенда не меняет.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: sonnet
+maxTurns: 80
 color: yellow
 ---
 

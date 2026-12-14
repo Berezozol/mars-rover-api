@@ -3,6 +3,7 @@ name: reviewer
 description: Ревьюер проекта Mars Rover API. Используй проактивно в конце этапа — проверяет изменения на соответствие контракту, архитектуре, надёжность, безопасность и качество тестов. Файлы не меняет.
 tools: Read, Grep, Glob, Bash
 model: opus
+maxTurns: 40
 color: red
 ---
 

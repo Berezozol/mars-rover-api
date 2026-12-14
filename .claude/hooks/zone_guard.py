@@ -1,4 +1,4 @@
-"""PreToolUse hook (Edit|Write): keep sub-agents inside their file zones.
+"""PreToolUse hook (Edit|Write|NotebookEdit|Bash): keep sub-agents inside their file zones.
 
 ZONES and EXCLUDED below are the source of truth for role write zones (CLAUDE.md points here).
 
@@ -11,6 +11,7 @@ tells the agent to describe the needed change in its report instead.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -33,7 +34,11 @@ ZONES: dict[str, tuple[str, ...]] = {
     "frontend-dev": ("frontend/",),
     "frontend-qa": ("frontend/tests/", "frontend/e2e/"),
     "tech-writer": ("README.md", "examples/"),
+    # Built-in agents run without a role file: no writes inside the repository.
+    "general-purpose": (),
 }
+# Sub-agents (any role) may not touch these through Bash: hook scripts and settings.
+PROTECTED_IN_BASH = (".claude/hooks", ".claude/settings")
 # Paths a role must not write even though a broader prefix of its zone covers them.
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "frontend-dev": ("frontend/tests/", "frontend/e2e/"),
@@ -68,11 +73,35 @@ def allowed(role: str, rel: str) -> bool:
     return any(rel == p or rel.startswith(p) for p in ZONES[role])
 
 
+def deny(reason: str) -> int:
+    json.dump(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        },
+        sys.stdout,
+    )
+    return 0
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
         role = payload.get("agent_type") or ""
-        path = (payload.get("tool_input") or {}).get("file_path") or ""
+        tool_input = payload.get("tool_input") or {}
+        if payload.get("tool_name") == "Bash":
+            command = re.sub(r"[\\/]+", "/", str(tool_input.get("command") or "")).lower()
+            if role and any(p in command for p in PROTECTED_IN_BASH):
+                return deny(
+                    f"{role} may not touch {', '.join(PROTECTED_IN_BASH)} through Bash: "
+                    "hook scripts and settings belong to the lead session. "
+                    "Describe the change you need in your report instead."
+                )
+            return 0
+        path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         # The checkout that holds the file (main folder or a git worktree), not the session's
         # cwd: a cwd inside frontend/ would turn frontend/src/x into src/x, and a worktree under
         # .claude/worktrees/ must be judged against its own root.
@@ -86,22 +115,12 @@ def main() -> int:
         return 0  # outside the project (scratchpad, notes): not this hook's business
     if allowed(role, rel):
         return 0
-    zone = ", ".join(ZONES[role])
-    json.dump(
-        {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"{role} may write only: {zone}. '{rel}' belongs to another role "
-                    "(see .claude/hooks/zone_guard.py). "
-                    "Describe the change you need in your report instead."
-                ),
-            }
-        },
-        sys.stdout,
+    zone = ", ".join(ZONES[role]) or "nothing inside the repository"
+    return deny(
+        f"{role} may write only: {zone}. '{rel}' belongs to another role "
+        "(see .claude/hooks/zone_guard.py). "
+        "Describe the change you need in your report instead."
     )
-    return 0
 
 
 if __name__ == "__main__":
