@@ -440,8 +440,7 @@ state before the release.
    Check from outside: `curl -sI https://solindex.net/nope` `404`, `curl -sI
    https://solindex.net/rovers/curiosity/timeline` `200`, both with `Content-Type: text/html`,
    `Cache-Control: no-cache`, `ETag`, `Content-Encoding: gzip` when you send `Accept-Encoding: gzip`,
-   and HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Content-Security-Policy` and
-   `Content-Security-Policy-Report-Only` on both; `curl -sI https://solindex.net/assets/<file from index.html>`
+   and HSTS, `X-Content-Type-Options`, `Referrer-Policy` and the full `Content-Security-Policy` (no `Report-Only`) on both; `curl -sI https://solindex.net/assets/<file from index.html>`
    `200` with `immutable`; `https://api.solindex.net/nope` the same as the site host (the API host
    serves the interface too); `curl -sI https://solindex.net/api/v2/admin/sync/runs` `404`;
    `python deploy/smoke.py --require-site-404 https://solindex.net` passes with the 404 check
@@ -676,7 +675,8 @@ machine has both.
 | Real client IP | `curl -4 -s https://api.solindex.net/health`, then on the server `docker compose logs --tail 5 app` | the access log shows your public address (not `172.28.0.1`, not `127.0.0.1`); same for `curl -6` and for the Caddy log field `request.remote_ip`. If it shows the gateway, the peer is not trusted: see "Decisions", `FORWARDED_ALLOW_IPS` |
 | Forged `X-Forwarded-For` | `curl -s -H 'X-Forwarded-For: 6.6.6.6' https://api.solindex.net/health`, then the logs | still your address, never `6.6.6.6` |
 | Rate limit | `for i in $(seq 1 70); do curl -s -o /dev/null -w '%{http_code}\n' https://api.solindex.net/api/v2/rovers; done \| sort \| uniq -c` | about 60 x `200`, then `429` (with `Retry-After`). Then check from a second address (mobile network) that it is NOT limited: a limit shared by all clients means the proxy address is counted |
-| HSTS and headers | `curl -sI https://api.solindex.net/health` and `curl -sI https://solindex.net/` | `strict-transport-security: max-age=31536000`, `x-content-type-options: nosniff`, `referrer-policy`; `/health` has `content-security-policy: default-src 'none'; frame-ancestors 'none'`; `/` has `content-security-policy: frame-ancestors 'none'` and a `content-security-policy-report-only` with `default-src 'self'`; no `Server`, no `Via` |
+| HSTS and headers | `curl -sI https://api.solindex.net/health` and `curl -sI https://solindex.net/` | `strict-transport-security: max-age=31536000`, `x-content-type-options: nosniff`, `referrer-policy`; `/health` has `content-security-policy: default-src 'none'; frame-ancestors 'none'`; `/` has the single enforced full `content-security-policy` (row "Enforced CSP of the web interface"), no `content-security-policy-report-only`; no `Server`, no `Via` |
+| Enforced CSP of the web interface | `curl -sI https://solindex.net/` and `curl -sI https://api.solindex.net/rovers/curiosity` | one `content-security-policy` header with the full policy (`default-src 'self'; script-src 'self' 'sha256-...' 'wasm-unsafe-eval'; ...; frame-ancestors 'none'`) and no `content-security-policy-report-only`; `/api/*` still `default-src 'none'; frame-ancestors 'none'` |
 | Unknown Host | `curl -sk --resolve evil.example:443:<VPS_IP> https://evil.example/ -o /dev/null -w '%{http_code}\n'`; `curl -sk https://<VPS_IP>/ -o /dev/null -w '%{http_code}\n'` (fails in the TLS handshake); `curl -s -H 'Host: evil.example' http://<VPS_IP>/ -o /dev/null -w '%{http_code}\n'`; `curl -sk --resolve solindex.net:443:<VPS_IP> -H 'Host: evil.example' https://solindex.net/ -o /dev/null -w '%{http_code}\n'` | `000` (connection closed, curl exit 52 or a handshake error), `000` (handshake error, curl exit 35), `000`, `421`; never `200` |
 | Real hosts still work | `curl -sI http://api.solindex.net/health` and `curl -sI http://solindex.net/`, then `curl -sI https://api.solindex.net/health` | `308` to `https://...`, then `200`; no new certificate is requested (`docker compose logs caddy \| grep -i obtain` shows nothing new) |
 | Docs only on the API host | `curl -sI https://solindex.net/docs`, `.../redoc`, `.../openapi.json`; then `curl -sI https://api.solindex.net/docs` | `302` with `location: https://api.solindex.net/...`; `200` with a `content-security-policy` that names `cdn.jsdelivr.net`. Open `https://api.solindex.net/docs` and `/redoc` in a browser: both render and "Try it out" works (a blank page means the policy blocks something: the console names it; `Caddyfile`, blocks `@csp_docs`/`@csp_redoc`) |
@@ -1113,7 +1113,7 @@ Set in the `Caddyfile` (block `solindex.net, api.solindex.net`), by kind of resp
 application sets none. The `header` rules are site-wide, so they apply equally to the web
 interface files that Caddy serves itself (assets, `favicon.svg`) and to the pages that come from the
 app (`index.html`, `200` and `404` alike; checked on the stand of the site 404 release: an asset, a
-200 page and a 404 page all carry HSTS, `nosniff`, the enforced `frame-ancestors` and the Report-Only
+200 page and a 404 page all carry HSTS, `nosniff`, and the enforced full web interface
 policy):
 
 | Responses | Policy | Mode |
@@ -1121,29 +1121,36 @@ policy):
 | `/api/*`, `/mars-photos/*`, `/health*`, `/openapi.json`, `/llms.txt` | `default-src 'none'; frame-ancestors 'none'` | enforced |
 | `/docs` (API host) | scripts and styles from `cdn.jsdelivr.net`, inline script and style (FastAPI's page starts itself inline), favicon from `fastapi.tiangolo.com`, `connect-src 'self'` | enforced |
 | `/redoc` (API host) | the same plus Google Fonts, `worker-src blob:` | enforced |
-| everything else (web interface, `/developers`, on both hosts) | enforced `frame-ancestors 'none'`; the full policy as `Content-Security-Policy-Report-Only`: own scripts plus the theme snippet of `index.html` by hash, `'wasm-unsafe-eval'` for the 3D viewer, images from `'self'`, `api.solindex.net` (full-size MER images are our `/image` links on that host) and `*.nasa.gov`, `connect-src` own origin plus `assets.science.nasa.gov` (glTF models) and `www.gstatic.com` (Draco/KTX2 decoders, a guess: remove it if the 3D viewer reports nothing) | report-only |
+| everything else (web interface, `/developers`, on both hosts; also the 503 shell page when the app is down) | the full policy in ONE header, `frame-ancestors 'none'` merged in: own scripts plus the theme snippet of `index.html` by hash, `'wasm-unsafe-eval'` for the 3D viewer, images from `'self'`, `api.solindex.net` (full-size MER images are our `/image` links on that host) and `*.nasa.gov`, `connect-src` own origin plus `assets.science.nasa.gov` (glTF models) and `www.gstatic.com` (Draco/KTX2 decoders), `style-src 'unsafe-inline'`, `object-src 'none'` | enforced |
 
-Report-Only blocks nothing; violations appear in the browser console as `[Report Only] Refused
-to ...` and nothing collects them (no report endpoint). To promote the policy: open every kind
-of page (home, a sol with photos, a photo card with the 3D model opened, the route map, the
-weather and radiation charts, `/developers`, the keys page) on `https://solindex.net` with the
-console open and fix what is reported in the `Caddyfile`. Then, in the `@csp_web` lines, give the
-enforced `Content-Security-Policy` the Report-Only value plus `; frame-ancestors 'none'` and delete
-the Report-Only line. Every frontend release that adds an external host (an image CDN, a font,
-an analytics script) must update this list first.
+The web interface policy has been enforced since 2026-12-14 (it ran as Report-Only first; a walk
+over every page found no violations). A violation now BLOCKS the resource, and the browser console
+shows `Refused to ...`; nothing collects reports (no report endpoint). Every frontend release that
+adds an external host (an image CDN, a font, an analytics script) must add it to the `web_csp`
+snippet of the `Caddyfile` first, or that resource stops loading. Both users of the policy (the
+`@csp_web` pages and the `@page_down` 503 shell) share the one snippet.
 
 The inline theme snippet in `frontend/index.html` is allowed by its SHA-256. If its text changes
-(even whitespace), recompute the hash and update the value in the `Caddyfile` (the build keeps the
-script byte for byte: `frontend/index.html` and `frontend/dist/index.html` give the same hash):
+(even whitespace) and the hash in the `Caddyfile` is not updated, the browser blocks the script
+(the page loses its theme setting). Two checks stop that before it reaches visitors:
 
-```
-python3 - <<'EOF'
-import base64, hashlib, re
-html = open("/srv/mars/repo/frontend/index.html", encoding="utf-8").read()
-body = re.search(r"<script>(.*?)</script>", html, re.S).group(1)
-print("'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'")
-EOF
-```
+- CI: the `frontend` job runs `npm run check:csp` after the build (`frontend/scripts/check-csp.mjs`:
+  every inline `<script>` without `src` in `frontend/dist/**/*.html` must have its
+  `'sha256-...'` in the `script-src` of `(web_csp)` in `deploy/vps/Caddyfile`);
+- `update.sh`, step 3, before anything is switched: the same script runs in the pinned Node image
+  (the one of the Dockerfile frontend stage, no network, read-only mounts) on the web interface
+  files staged from the new image, against the `Caddyfile` being deployed. A mismatch ends with
+  `UPDATE FAILED at step: 3/7 ...`; the old version keeps serving. Exit codes: 1 a hash is missing
+  (the message names the file and the hash to add), 2 no policy found in the `Caddyfile`.
+
+`/srv/mars/.caddyfile.loaded` holds the SHA-256 of the Caddyfile that Caddy last loaded through
+`update.sh`; the script reloads Caddy when the Caddyfile of the clone has a different hash. The
+first run after this change (no marker yet) reloads Caddy once, which is harmless. After a manual
+edit of `/srv/mars/Caddyfile`, delete the marker so that the next `update.sh` reloads Caddy.
+
+The failure message prints the expected `'sha256-...'`: put it into the `script-src` of `web_csp`
+in the `Caddyfile` (replace the old one). To get it on a workstation: `cd frontend && npm run build && npm run check:csp` (it fails with the
+same message until the `Caddyfile` has the hash).
 
 A lasting fix belongs to the frontend (moving the snippet to a file served from `public/`, loaded
 with a plain `<script src>` in the head, removes the hash and the `'unsafe-inline'` question for
@@ -1201,7 +1208,7 @@ docker image ls mars-rover-api                 # the images of the releases to p
    shows `index.html`, `assets`, `favicon.svg`. Then the rows "HTTP/1.1 only", "Client address and TLS state intact", "Web interface: assets from Caddy, pages from the app",
    "Web interface: app routes untouched" and "Active release" of "Checks after a rollout", and
    open `https://solindex.net/` in a browser (a sol with photos, the 3D model, the route map)
-   with the console open: no failed requests, no `[Report Only]` lines you did not expect.
+   with the console open: no failed requests, no `Refused to ...` lines.
    Rollback of the Caddy side (fastest): `git revert` the commit and `update.sh --skip-pull`, or
    delete `/srv/mars/www/current` (`rm /srv/mars/www/current`, no reload needed): Caddy then
    proxies every request to the app, which serves the interface itself, as before.

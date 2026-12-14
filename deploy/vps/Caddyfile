@@ -121,8 +121,7 @@
 # Argument: the name of a request matcher of the caller. Imported by the site block and by the
 # shell page of handle_errors, so that both carry the same policy.
 (web_csp) {
-	header {args[0]} ?Content-Security-Policy "frame-ancestors 'none'"
-		header {args[0]} ?Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+	header {args[0]} ?Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 }
 
 # Answers that Caddy produces itself when a handler fails (basic-auth 401, 413 of the body limit,
@@ -501,9 +500,10 @@ solindex.net, api.solindex.net {
 	header @csp_redoc ?Content-Security-Policy "default-src 'none'; script-src https://cdn.jsdelivr.net 'unsafe-inline'; worker-src blob:; child-src blob:; style-src https://cdn.jsdelivr.net https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: https://fastapi.tiangolo.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	# 4. Everything else: the web interface (also served on the API host), /developers. The
-	# enforced policy is only the anti-framing one. The full policy runs as Report-Only
-	# (nothing is blocked; violations show in the browser console) until the owner has
-	# watched the real pages: then move the value to Content-Security-Policy.
+	# full policy is ENFORCED (since 2026-12-14; it ran as Report-Only before, 0 violations on all
+	# pages). It is one header, with frame-ancestors merged in (snippet web_csp). The hash of the
+	# inline theme script is checked against the built index.html by `npm run check:csp` (CI) and
+	# by update.sh before the switch: a script change without a new hash stops the update.
 	#  - script: own files plus the theme snippet of index.html by hash (recompute it if that
 	#    script changes: deploy/README.md, "Content-Security-Policy"); 'wasm-unsafe-eval' is
 	#    for model-viewer's Draco/KTX2 decoders, it does not allow eval();

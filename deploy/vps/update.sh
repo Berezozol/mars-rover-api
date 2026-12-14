@@ -20,7 +20,8 @@
 #   2. docker build -t mars-rover-api:<commit>
 #   3. copy compose.yml, Caddyfile and db-roles.sql to /srv/mars, validate the Compose file,
 #      copy the web interface files out of the new image into /srv/mars/www/<commit> (Caddy
-#      serves them; they go live in step 6, together with the app)
+#      serves them; they go live in step 6, together with the app); CSP hash check: every inline
+#      script of the staged index.html must be allowed by the Caddyfile being deployed
 #   4. start db, fresh backup (backup.sh)
 #   5. migrations as the owner role in a one-off container with the NEW image (the old app
 #      keeps serving), then db-roles.sql (grants of the restricted role mars_app)
@@ -124,9 +125,25 @@ step "3/7 compose.yml and Caddyfile -> $MARS_DIR"
 # Third-party images must be pinned by digest: checked on the file of the clone, before it is
 # copied and before anything is started (the app image of this run is the only exception).
 mars_require_pinned_images "$SCRIPT_DIR/compose.yml"
-# cp over the existing file keeps its inode: the Caddyfile is bind-mounted as a single file.
+# Staging changes nothing the visitors see; a failure stops the update before the database.
+# Stage and check BEFORE the Caddyfile is copied: a failed run must leave /srv/mars untouched.
+mars_stage_frontend "$commit"
+echo "web interface files of $commit staged in $WWW_DIR/$commit"
+# The inline theme script is allowed by its hash in the (enforced) Caddyfile policy; a changed
+# script without a new hash would be blocked by every browser. Checked on the Caddyfile of the
+# clone, which is the one being deployed (mars_check_csp, lib.sh).
+step_name="3/7 CSP hash check of the web interface ($commit)"
+mars_check_csp "$commit" "$SCRIPT_DIR/Caddyfile"
+echo "CSP hashes of the inline scripts match the Caddyfile policy"
+step_name="3/7 compose.yml and Caddyfile -> $MARS_DIR"
+# Reload is decided by a marker with the hash of the Caddyfile that Caddy last loaded successfully
+# (written after the reload below), not by comparing files: a run that failed after the copy
+# would otherwise leave the new file in place and never reload it.
+caddy_marker="$MARS_DIR/.caddyfile.loaded"
+caddy_sum="$(sha256sum "$SCRIPT_DIR/Caddyfile" | cut -d' ' -f1)"
 caddy_changed=0
-cmp -s "$SCRIPT_DIR/Caddyfile" "$MARS_DIR/Caddyfile" 2>/dev/null || caddy_changed=1
+[[ "$(cat "$caddy_marker" 2>/dev/null || true)" == "$caddy_sum" ]] || caddy_changed=1
+# cp over the existing file keeps its inode: the Caddyfile is bind-mounted as a single file.
 cp "$SCRIPT_DIR/compose.yml" "$MARS_DIR/compose.yml"
 cp "$SCRIPT_DIR/db-roles.sql" "$MARS_DIR/db-roles.sql"
 cp "$SCRIPT_DIR/Caddyfile" "$MARS_DIR/Caddyfile"
@@ -137,9 +154,6 @@ mkdir -p "${TILES_DIR:-$MARS_DIR/tiles}"
 # Interpolation needs APP_TAG: validate with the new tag, without touching .env yet.
 mars_compose config -q
 echo "compose.yml valid; Caddyfile changed: $caddy_changed"
-# Staging changes nothing the visitors see; a failure stops the update before the database.
-mars_stage_frontend "$commit"
-echo "web interface files of $commit staged in $WWW_DIR/$commit"
 
 step "4/7 database up and backup"
 mars_compose up -d --wait db
@@ -173,6 +187,7 @@ mars_compose up -d caddy
 if [[ "$caddy_changed" -eq 1 ]]; then
   mars_compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile
   mars_compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+  printf '%s\n' "$caddy_sum" >"$caddy_marker"
 fi
 
 step "7/7 waiting for $HEALTH_URL (up to $HEALTH_TIMEOUT s)"

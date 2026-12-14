@@ -24,6 +24,9 @@ fi
 [[ $# -eq 1 ]] && mars_valid_tag "$1" || { echo "usage: ${0##*/} <image-tag>" >&2; exit 2; }
 mars_deploy_lock
 mars_stage_frontend "$1"
+# A rollback must not be blocked: only warn when an old release's inline script is not allowed by
+# the live Caddyfile (its theme script would be blocked until the hash is added).
+mars_check_csp "$1" || log "WARNING: CSP hash check failed for $1; publishing anyway (the inline theme script may be blocked by browsers)"
 mars_activate_frontend "$1"
 log "Caddy now serves the web interface of mars-rover-api:$1 ($WWW_DIR/current -> $1)"
 # TEMPORARY, until the app re-reads the www/current link by itself (site-404 spec, AC-8): the app

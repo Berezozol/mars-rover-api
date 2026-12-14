@@ -12,6 +12,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
+    "check:csp": "node scripts/check-csp.mjs",
     "e2e": "playwright test",
     "e2e:report": "playwright show-report"
   },

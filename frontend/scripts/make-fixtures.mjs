@@ -1,4 +1,4 @@
-/* global fetch, process, console, URL */
+/* global fetch, URL */
 // Derives the small test fixtures in tests/fixtures/ from a live API (decimated real data):
 //   node scripts/make-fixtures.mjs https://your-deployment.example
 // Traverse: at most ~250 features (every Kth, plus the last), each with its first and last point

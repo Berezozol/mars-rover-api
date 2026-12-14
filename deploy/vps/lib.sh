@@ -328,6 +328,37 @@ mars_valid_tag() {
   }
 }
 
+# CSP hash check of a staged release (the policy of the web interface is enforced: an inline script
+# whose hash is not in the Caddyfile is blocked by every browser). Runs frontend/scripts/check-csp.mjs
+# of the repo clone in the pinned Node image of the Dockerfile frontend stage (no network, read-only,
+# unprivileged user) on $WWW_DIR/<tag> against <caddyfile> (default: the live $MARS_DIR/Caddyfile).
+# Returns non-zero when a hash is missing, no policy is found, or the check cannot run. The Node
+# image must be local (--pull=never); if it is not, it is pulled once by its digest.
+# The container runs as 65534: the scripts of the clone, the Caddyfile and the staged files must be
+# readable by "others" (staging chmods the release; the clone and the Caddyfile are 0644 by default).
+mars_check_csp() {
+  local tag="$1" caddyfile="${2:-$MARS_DIR/Caddyfile}" repo="${REPO_DIR:-$MARS_DIR/repo}" image
+  mars_valid_tag "$tag" || return 1
+  image="$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' "$repo/Dockerfile" | head -n 1)"
+  if [[ "$image" != node:*@sha256:* ]]; then
+    echo "cannot find the pinned node image in $repo/Dockerfile" >&2
+    return 1
+  fi
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "node image $image is not local: pulling it by its pinned digest"
+    docker pull --quiet "$image" >/dev/null || { echo "cannot pull $image" >&2; return 1; }
+  fi
+  docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --user 65534:65534 \
+    -v "$repo/frontend/scripts:/check:ro" \
+    -v "$WWW_DIR/$tag:/dist:ro" \
+    -v "$caddyfile:/Caddyfile:ro" \
+    "$image" node /check/check-csp.mjs --caddyfile /Caddyfile --dist /dist || {
+    echo "CSP check failed: an inline script of release $tag is not allowed by the policy in $caddyfile (add its hash to web_csp in deploy/vps/Caddyfile)" >&2
+    return 1
+  }
+}
+
 mars_stage_frontend() {
   local tag="$1" dir="$WWW_DIR/$1" tmp cid
   mars_valid_tag "$tag" || return 1

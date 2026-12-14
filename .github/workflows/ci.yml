@@ -127,6 +127,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check inline script hashes against the Caddyfile CSP
+        run: npm run check:csp
+
   docker:
     name: Docker build
     runs-on: ubuntu-latest
