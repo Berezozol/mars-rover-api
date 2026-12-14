@@ -7,9 +7,11 @@
 - `docs/API.md` — контракт v2. От обоих контрактов отступать нельзя без моего подтверждения.
 - `docs/DATA-SOURCES.md` — источники, их поля и причуды, таблица сопоставления.
 - `docs/ARCHITECTURE.md` — слои, структура кода, модель данных, синхронизация, решения.
-- `docs/PLAN.md` — этапы, критерии готовности, журнал.
+- `docs/PLAN.md` — таблица статусов этапов, открытые этапы с критериями готовности, свежий журнал; закрытые этапы и журнал до 2026-12-01 — `docs/PLAN-archive.md` (читать только нужный этап).
 
 Перед работой прочитай раздел, который касается задачи. Если документ и код расходятся — сообщи, сам не выбирай.
+
+`docs/API.md` и `docs/DATA-SOURCES.md` (по ~110 КБ) целиком не читай: сначала `uv run --no-project python .claude/tools/doc_index.py <файл>` (оглавление с диапазонами строк; `--grep <слово>` — только нужные заголовки), затем Read нужного раздела с `offset` и `limit`.
 
 ## Стек
 Python 3.13+, FastAPI, SQLAlchemy 2.0 (async) + asyncpg, Alembic, httpx + tenacity, APScheduler, pydantic-settings. Тесты: pytest, pytest-asyncio, respx. Инструменты: uv, ruff. БД: PostgreSQL 16 в Docker Compose.
@@ -51,7 +53,7 @@ Python 3.13+, FastAPI, SQLAlchemy 2.0 (async) + asyncpg, Alembic, httpx + tenaci
 - `/stage <N>` — провести этап из `docs/PLAN.md`: план → моё «ок» → `backend-dev` и `qa-engineer` параллельно → прогон → `reviewer` → итог.
 - Роли (`.claude/agents/`, назначение — в описании каждой): `architect`, `backend-dev`, `qa-engineer`, `data-engineer`, `reviewer`, `security-reviewer`, `designer`, `devops`, `frontend-dev`, `frontend-qa`, `tech-writer`, `debugger`.
 - Скиллы (`.claude/skills/`, назначение — в `description` каждого `SKILL.md`): `/release`, `/sync-check`, `/contract-change`, `/record-fixtures`, `/budget`, `/commit-msg`, `/spec`, `/usage-by-role`, `/fix-bug`, `/prod-status`, `/ui-check`, `/design-review`, `/docs-sync`, `/migration-check`, `/perf-check`, `/new-source`, `/stage-close`, `/weekly-report`, `/retro`.
-- Автоматика (`.claude/settings.json`, `.claude/hooks/`, `.claude/tools/`): `git commit` и `git push` всегда спрашивают разрешение; хук `zone_guard` не пускает роль писать за пределы её зоны (ниже); хук `format_on_write` форматирует записанный файл (`ruff format`, prettier во `frontend/`); `.claude/tools/ac_trace.py` и `spec_lint.py` проверяют покрытие критериев приёмки и форму спецификации без токенов.
+- Автоматика (`.claude/settings.json`, `.claude/hooks/`, `.claude/tools/`): `git commit` и `git push` всегда спрашивают разрешение; хук `zone_guard` не пускает роль писать за пределы её зоны (ниже); хук `format_on_write` форматирует записанный файл (`ruff format`, prettier во `frontend/`); `.claude/tools/ac_trace.py` и `spec_lint.py` проверяют покрытие критериев приёмки и форму спецификации без токенов, `doc_index.py` выводит оглавление документа с диапазонами строк.
 
 Цикл разработки (этап или отдельная доработка):
 1. План — спецификация `/spec` (AC-N, задания ролям); `/budget` вокруг каждого запуска `architect` и `data-engineer`; правка контракта — шаги 1–2 `/contract-change`; новые фикстуры — `/record-fixtures`; все внешние запросы этапа — одним списком на моё «ок».

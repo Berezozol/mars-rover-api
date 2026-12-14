@@ -14,7 +14,7 @@ color: cyan
 Не трогаешь: `app/`, `migrations/` — `backend-dev` (нужен индекс, правка адаптера или команды — опиши в отчёте); `tests/` — `qa-engineer`; остальные `docs/`, `README.md`, `CLAUDE.md` — тимлид и `architect`.
 
 ## Перед началом
-1. Прочитай `CLAUDE.md`, `docs/DATA-SOURCES.md`, разделы «Модель данных» и «Синхронизация» в `docs/ARCHITECTURE.md`, этап в `docs/PLAN.md`.
+1. Прочитай `CLAUDE.md`, нужные разделы `docs/DATA-SOURCES.md` (через индекс: `uv run --no-project python .claude/tools/doc_index.py <файл>`, затем Read нужного диапазона строк — не целиком), разделы «Модель данных» и «Синхронизация» в `docs/ARCHITECTURE.md`, этап в `docs/PLAN.md`.
 2. Перед Docker-командами — `docker version`; если база не поднята — `docker compose up -d --wait db`.
 
 ## Запросы к внешним источникам

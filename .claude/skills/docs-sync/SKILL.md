@@ -1,5 +1,6 @@
 ---
 name: docs-sync
+model: haiku
 description: Сверить документы с кодом — docs/API.md, docs/openapi.json, схему приложения, README.md, examples/, LEGACY-API.md, PLAN.md. Выдаёт список расхождений. По правилу CLAUDE.md расхождение документа и кода не исправляется молча.
 ---
 
@@ -9,16 +10,16 @@ description: Сверить документы с кодом — docs/API.md, do
 `uv run python -m app.cli openapi --output <scratchpad>/openapi-now.json`, затем сравни с `docs/openapi.json` (`git diff --no-index --stat`). Различие — снимок устарел или код изменился без контракта.
 
 ## 2. Контракт против кода
-- Пути и методы из `docs/API.md` (v2) и `docs/LEGACY-API.md` (v1): есть ли каждый в схеме приложения и наоборот (в схеме есть, в контракте нет — ручка без контракта).
-- Параметры и границы (`per_page`, `sol`, `camera`, `sample_type`), коды ошибок и поля ответа — выборочно по самым используемым ручкам (`/rovers`, `/photos`, `/photos/{id}`, `/manifest`): сверяй `API.md` с pydantic-схемами в `app/` и с тестами `tests/api/`.
+- Пути и методы из `docs/API.md` (v2; список ручек — заголовки `###` в выводе `uv run --no-project python .claude/tools/doc_index.py docs/API.md`, файл целиком не читай) и `docs/LEGACY-API.md` (v1): есть ли каждый в схеме приложения и наоборот (в схеме есть, в контракте нет — ручка без контракта).
+- Параметры и границы (`per_page`, `sol`, `camera`, `sample_type`), коды ошибок и поля ответа — выборочно по самым используемым ручкам (`/rovers`, `/photos`, `/photos/{id}`, `/manifest`): сверяй разделы `API.md` (диапазоном строк по индексу) с pydantic-схемами в `app/` и с тестами `tests/api/`.
 - Таблица допустимых расхождений v1 против кода и тестов.
 
 ## 3. Пользовательские тексты
 `README.md`, `examples/`, `/developers`, `/llms.txt`: пути, примеры запросов и значения полей совпадают с контрактом; нет обещаний, которых нет в контракте.
 
 ## 4. Внутренние документы
-- `docs/PLAN.md`: отмеченные `[x]` пункты действительно сделаны (по `git log` и тестам).
-- `docs/DATA-SOURCES.md`: пометки `[не проверено]` против фикстур в `tests/fixtures/upstream/`.
+- `docs/PLAN.md`: отмеченные `[x]` пункты открытых этапов действительно сделаны (`docs/PLAN-archive.md` не сверяй) (по `git log` и тестам).
+- `docs/DATA-SOURCES.md`: пометки `[не проверено]` (найди их `grep -n`, файл целиком не читай) против фикстур в `tests/fixtures/upstream/`.
 - `docs/ARCHITECTURE.md`: структура каталогов и настройки против `app/` и `.env.example`.
 - `CLAUDE.md` и `.claude/`: перечисленные команды, роли и скиллы существуют.
 

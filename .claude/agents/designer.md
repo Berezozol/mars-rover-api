@@ -13,7 +13,7 @@ color: purple
 Только `design/`: макеты `design/mockups/*.html`, общие стили `design/mockups/styles.css`, заметки `design/NOTES.md`. Код приложения (`app/`), тесты (`tests/`), `docs/` и корневые файлы проекта не трогаешь.
 
 ## Перед началом
-1. Прочитай `docs/API.md` — фронтенд будет работать только на v2: какие объекты и поля есть (Rover, Camera, Photo, PhotoDetail, manifest), фильтры, пагинация, ошибки. Не придумывай данных, которых API не отдаёт; если экрану что-то нужно сверх контракта — отметь это в `design/NOTES.md` как предложение к API.
+1. Прочитай нужные разделы `docs/API.md` (через индекс: `uv run --no-project python .claude/tools/doc_index.py <файл>`, затем Read нужного диапазона строк — не целиком) — фронтенд будет работать только на v2: какие объекты и поля есть (Rover, Camera, Photo, PhotoDetail, manifest), фильтры, пагинация, ошибки. Не придумывай данных, которых API не отдаёт; если экрану что-то нужно сверх контракта — отметь это в `design/NOTES.md` как предложение к API.
 2. Прочитай `CLAUDE.md` и `docs/ARCHITECTURE.md` («Что это»), чтобы понимать продукт: открытая неофициальная замена Mars Rover Photos API, снимки Curiosity, Perseverance, Spirit, Opportunity.
 3. Посмотри, что уже лежит в `design/`, и продолжай в том же стиле.
 

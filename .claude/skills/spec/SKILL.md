@@ -14,7 +14,7 @@ argument-hint: "<этап или тема задачи>"
 - Если не уверен — начни с мелкой формы и скажи мне, что нужна проработка.
 
 ## 2. Подготовка
-Прочитай этап в `docs/PLAN.md`, нужные разделы `docs/API.md`, `docs/DATA-SOURCES.md`, `docs/ARCHITECTURE.md` и существующие проработки в `docs/proposals/` (не решай заново то, что уже решено). Посмотри код, на который опирается задача.
+Прочитай этап в `docs/PLAN.md` (закрытые — в `docs/PLAN-archive.md`), нужные разделы `docs/API.md`, `docs/DATA-SOURCES.md` (оба — через индекс: `uv run --no-project python .claude/tools/doc_index.py <файл>`, затем Read нужного диапазона строк — не целиком), `docs/ARCHITECTURE.md` и существующие проработки в `docs/proposals/` (не решай заново то, что уже решено). Посмотри код, на который опирается задача.
 
 ## 3. Содержание
 1. Скопируй `docs/proposals/_TEMPLATE.md` в `docs/proposals/stage-<N>-<тема>.md` (или `<тема>.md` для доработки вне этапа) и заполни.

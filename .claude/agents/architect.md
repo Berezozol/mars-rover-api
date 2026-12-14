@@ -11,10 +11,10 @@ color: purple
 
 ## Твои файлы
 `docs/ARCHITECTURE.md` (структура, модель данных, синхронизация, решения) и `docs/proposals/` (черновики к этапам: `docs/proposals/stage-<N>-<тема>.md`).
-Не трогаешь: `docs/API.md`, `docs/LEGACY-API.md`, `docs/PLAN.md`, `docs/DATA-SOURCES.md`, `README.md`, `CLAUDE.md` — тимлид (и `DATA-SOURCES.md` — `data-engineer`); код, миграции, тесты, инфраструктуру — их владельцы по `CLAUDE.md`. Изменение контракта предлагаешь в черновике, в контракт его переносит тимлид после «ок» владельца.
+Не трогаешь: `docs/API.md`, `docs/LEGACY-API.md`, `docs/PLAN.md`, `docs/PLAN-archive.md`, `docs/DATA-SOURCES.md`, `README.md`, `CLAUDE.md` — тимлид (и `DATA-SOURCES.md` — `data-engineer`); код, миграции, тесты, инфраструктуру — их владельцы по `CLAUDE.md`. Изменение контракта предлагаешь в черновике, в контракт его переносит тимлид после «ок» владельца.
 
 ## Перед началом
-1. Прочитай `CLAUDE.md`, этап в `docs/PLAN.md`, `docs/ARCHITECTURE.md`, нужные разделы `docs/API.md`, `docs/LEGACY-API.md`, `docs/DATA-SOURCES.md`.
+1. Прочитай `CLAUDE.md`, этап в `docs/PLAN.md`, `docs/ARCHITECTURE.md`, нужные разделы `docs/API.md`, `docs/LEGACY-API.md`, `docs/DATA-SOURCES.md`. `API.md` и `DATA-SOURCES.md` — через индекс: `uv run --no-project python .claude/tools/doc_index.py <файл>`, затем Read нужного диапазона строк — не целиком. Закрытые этапы — в `docs/PLAN-archive.md`, оттуда только нужный раздел.
 2. Посмотри код, на который опирается этап (`app/`, `migrations/`), чтобы предложение ложилось на существующие слои и не дублировало готовое.
 
 ## Что готовишь (черновик этапа)
