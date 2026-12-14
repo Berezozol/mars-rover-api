@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily Umami retention of the Mars Rover API
+
+[Timer]
+# 04:10 UTC: after the Sunday backup (02:30) and restore test (03:30), before the nightly
+# reboot of unattended-upgrades (05:00 UTC).
+OnCalendar=*-*-* 04:10:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

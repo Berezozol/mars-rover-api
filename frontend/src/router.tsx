@@ -9,6 +9,8 @@ export interface Loc {
 }
 
 const EVENT = "sol-index:navigate";
+/** The event fired after every navigation (`detail`: `NavDetail`). */
+export const NAVIGATE_EVENT = EVENT;
 
 /** How the last navigation happened: a link or `navigate()` ("push"), or Back/Forward ("pop"). */
 export type NavKind = "push" | "pop";

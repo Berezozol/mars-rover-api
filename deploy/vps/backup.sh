@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backs up the database (weekly; also before every update): pg_dump (custom format) streamed from the db container to a host
+# Backs up the database (and, for scheduled runs, the Umami database separately) (weekly; also before every update): pg_dump (custom format) streamed from the db container to a host
 # file, checked with pg_restore --list, rotated (newest KEEP kept). Optional upload to remote
 # storage with rclone when BACKUP_REMOTE is set in .env (otherwise that step is skipped).
 # Exit code 0 on success, 1 on failure (and a Telegram message when alerts are configured).
@@ -68,6 +68,48 @@ for f in "${old[@]}"; do
   rm -f "$f" "$f.sha256"
   say "Rotated out: $(basename "$f")"
 done
+
+# Umami database (README, "12. Umami"): its own dump umami-<stamp>.dump with a checksum, the same
+# checks and rotation, scheduled backups only (pre-update and pre-import dumps are of `mars`).
+# Skipped when the database `umami` does not exist (Umami never enabled). A failure here is a
+# warning in Telegram and a line in the log, never a failed backup: the `mars` dump above is
+# already complete and rotated, and the analytics are the less important data. restore.sh
+# restores only `mars`; restoring Umami is a separate procedure (README).
+umami_backup() {
+  local exists ufinal upartial uold f
+  exists="$(mars_compose exec -T db psql -U mars -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = 'umami'" 2>/dev/null)" || return 1
+  [[ "$exists" == "1" ]] || { say "Umami backup skipped (no database umami)"; return 0; }
+  ufinal="$BACKUP_DIR/umami-$stamp.dump"
+  upartial="$ufinal.partial"
+  if ! mars_compose exec -T db pg_dump -U umami -d umami -Fc --no-acl >"$upartial" \
+    || [[ ! -s "$upartial" ]] \
+    || ! mars_compose exec -T db pg_restore --list <"$upartial" >/dev/null; then
+    rm -f "$upartial"
+    return 1
+  fi
+  # `set -e` does not apply inside `if !` / the `||` of the caller: check each step by hand.
+  mv "$upartial" "$ufinal" || return 1
+  ( cd "$BACKUP_DIR" && sha256sum "$(basename "$ufinal")" >"$(basename "$ufinal").sha256" ) || return 1
+  say "Umami backup OK: $ufinal ($(du -k "$ufinal" | cut -f1) KB)"
+  mapfile -t uold < <(ls -1 "$BACKUP_DIR"/umami-*.dump 2>/dev/null | sort -r | tail -n +"$((KEEP + 1))")
+  for f in "${uold[@]}"; do
+    rm -f "$f" "$f.sha256"
+    say "Rotated out: $(basename "$f")"
+  done
+  local ubucket
+  ubucket="$(env_get BACKUP_REMOTE)"
+  if [[ -n "$ubucket" ]] && command -v rclone >/dev/null 2>&1; then
+    rclone copyto "$ufinal" "${ubucket%/}/$(basename "$ufinal")" --retries 3 2>>"$LOG_FILE" \
+      && rclone copyto "$ufinal.sha256" "${ubucket%/}/$(basename "$ufinal").sha256" --retries 3 2>>"$LOG_FILE" \
+      || say "WARNING: rclone upload of the Umami dump failed (the local dump is fine)"
+  fi
+}
+if [[ "$BACKUP_KIND" == "scheduled" ]]; then
+  if ! umami_backup; then
+    say "WARNING: the Umami backup failed (the mars backup above is fine)"
+    notify "backup WARNING: the Umami database dump failed (the mars dump is fine)"
+  fi
+fi
 
 # Optional off-server copy to a bucket (the main off-server copy is pulled by the owner's
 # computer: deploy/vps/pull-backup.ps1). BACKUP_REMOTE is an rclone destination, e.g. "myremote:bucket/mars"

@@ -28,6 +28,9 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --no-audit --no-fund
 
 COPY frontend/ ./
+# Umami website id (not a secret; it is in every page). Set by deploy/vps/update.sh only while
+# Umami is enabled; empty = the build has no tracker tag. Vite reads VITE_* from the environment.
+ARG VITE_UMAMI_WEBSITE_ID=""
 RUN npm run build
 
 # ---------------------------------------------------------------------------

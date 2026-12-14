@@ -28,6 +28,12 @@ SELECT format(
 REVOKE ALL ON DATABASE mars FROM PUBLIC;
 GRANT CONNECT ON DATABASE mars TO mars_app;
 
+-- The maintenance databases are not for ordinary roles either: without this any role with a
+-- password (`umami`, `mars_app`) could connect to `postgres` and read the catalog (roles, database
+-- names, sizes). Only the superuser `mars` uses them (backups, host-check, restores:
+-- `-U mars -d postgres`), and a superuser needs no CONNECT privilege.
+REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;
+
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO mars_app;
 
@@ -44,3 +50,41 @@ ALTER DEFAULT PRIVILEGES FOR ROLE mars IN SCHEMA public
 SELECT 'REVOKE ALL ON TABLE public.alembic_version FROM mars_app'
 WHERE to_regclass('public.alembic_version') IS NOT NULL
 \gexec
+
+-- Umami analytics (deploy/README.md, "12. Umami"): role and database `umami`, only when the
+-- db container got UMAMI_DB_PASSWORD (compose.yml passes it from .env, empty = skipped). The
+-- role owns its database, because Umami applies its own schema migrations at start. It is not
+-- granted anything in `mars` (CONNECT on `mars` is revoked from PUBLIC above, so
+-- `psql -U umami -d mars` is refused), and `mars_app` cannot connect to `umami`.
+\getenv umami_password UMAMI_DB_PASSWORD
+\if :{?umami_password}
+SELECT (:'umami_password' <> '') AS umami_on \gset
+\else
+\set umami_on false
+\endif
+
+\if :umami_on
+SELECT format('CREATE ROLE umami LOGIN PASSWORD %L', :'umami_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'umami')
+\gexec
+
+SELECT format(
+  'ALTER ROLE umami WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
+  :'umami_password')
+\gexec
+
+-- Limits of a role that the internet can drive through the public /_s/api/send: at most 20
+-- sessions (Umami's pool is smaller; a flood of events cannot exhaust max_connections of the shared
+-- Postgres) and no statement longer than 10 s (a slow query cannot pile up behind the pool).
+-- Both apply to new sessions. Umami's schema migrations run in the same role and pass (stand test).
+ALTER ROLE umami CONNECTION LIMIT 20;
+ALTER ROLE umami SET statement_timeout = '10s';
+
+-- CREATE DATABASE cannot run inside a transaction: psql runs each statement on its own here.
+SELECT 'CREATE DATABASE umami OWNER umami'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'umami')
+\gexec
+
+REVOKE ALL ON DATABASE umami FROM PUBLIC;
+GRANT CONNECT ON DATABASE umami TO umami;
+\endif

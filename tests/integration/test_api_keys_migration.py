@@ -46,6 +46,9 @@ async def test_ac1_head_has_the_four_tables(db_session: AsyncSession) -> None:
         ).scalars()
     )
 
+    # The stage 23 usage tables (migration 0022) share the `api_` prefix but are not key tables.
+    names -= {"api_usage_daily", "api_clients_seen", "api_clients_daily"}
+
     assert names == TABLES
 
 

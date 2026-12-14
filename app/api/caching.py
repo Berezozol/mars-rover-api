@@ -213,6 +213,7 @@ class _CachedResponse:
 
     def __init__(self, scope: Scope, send: Send) -> None:
         self._head = scope["method"] == "HEAD"
+        self._outer = scope
         self._scope = _as_get(scope)
         self._send = send
         self._start: Message | None = None
@@ -224,6 +225,10 @@ class _CachedResponse:
 
     async def _on_message(self, message: Message) -> None:
         if message["type"] == "http.response.start":
+            # The router wrote the matched route into the copy of the scope (HEAD); the
+            # middleware outside (usage statistics) reads the original.
+            if self._scope is not self._outer and "route" in self._scope:
+                self._outer["route"] = self._scope["route"]
             await self._on_start(message)
         elif message["type"] == "http.response.body" and self._buffering:
             self._chunks.append(message.get("body", b""))

@@ -11,6 +11,10 @@
 # (exec, once; marker MARS_UPDATE_REEXEC=1) and the rest of the run uses the new code. The lock
 # (fd 9) is inherited by the exec, not taken again.
 #
+# Umami (UMAMI_ENABLED=true in .env, README "12. Umami") adds to steps 2, 5 and 6: the website id
+# goes into the image build, db-roles.sql creates the database `umami`, the container starts
+# before Caddy and umami-harden.sql is applied. Not enabled: nothing of it runs.
+#
 # Steps:
 #   1. git pull --ff-only in /srv/mars/repo
 #   2. docker build -t mars-rover-api:<commit>
@@ -69,6 +73,19 @@ chmod 700 "$MARS_DIR/secrets"
 chmod 644 "$MARS_DIR/secrets/pg_owner_password"
 [[ -d "$REPO_DIR/.git" ]] || { echo "missing git clone $REPO_DIR" >&2; exit 1; }
 prev_tag="$(env_get APP_TAG)"
+# Umami (README, "12. Umami"): checked before anything is built or changed.
+umami_on=0
+if mars_umami_enabled; then
+  umami_on=1
+  mars_umami_check_env
+  mars_umami_write_prefix
+  mars_umami_check_dns
+else
+  # Umami off, but the Caddyfile still carries the block stats.solindex.net (it answers 404): Caddy
+  # asks for its certificate when the block is loaded, so a missing DNS record means ACME retries in
+  # the log until it exists. Only a warning here.
+  mars_umami_check_dns || echo "WARNING: continuing; Caddy will retry the certificate of the stats host until DNS exists" >&2
+fi
 
 step "1/7 git pull --ff-only ($REPO_DIR, $BRANCH)"
 if [[ "${MARS_UPDATE_REEXEC:-}" == "1" ]]; then
@@ -93,7 +110,13 @@ fi
 echo "Commit: $commit (previous image tag: ${prev_tag:-none})"
 
 step "2/7 docker build -t mars-rover-api:$commit"
-docker build -t "mars-rover-api:$commit" "$REPO_DIR"
+# The web interface build gets the Umami website id only while Umami is enabled (without it the
+# build has no tracker tag; an empty value is the same as none). The id is no secret.
+build_args=()
+if [[ "$umami_on" -eq 1 && -n "$(env_get VITE_UMAMI_WEBSITE_ID)" ]]; then
+  build_args=(--build-arg "VITE_UMAMI_WEBSITE_ID=$(env_get VITE_UMAMI_WEBSITE_ID)")
+fi
+docker build "${build_args[@]}" -t "mars-rover-api:$commit" "$REPO_DIR"
 # From here on every compose call (and backup.sh) interpolates the new tag; .env gets it in step 6.
 export APP_TAG="$commit"
 
@@ -136,6 +159,16 @@ fi
 # The link first (atomic), then the app: Caddy never serves a half-updated interface.
 mars_activate_frontend "$commit"
 mars_compose up -d app
+# Umami before Caddy: Caddy's /_s/ and stats. sites proxy to it. Its first start applies its own
+# schema migrations (as the owner of the database `umami`, which db-roles.sql created in step 5).
+# Off: the container is stopped and removed, the database and its data stay.
+if [[ "$umami_on" -eq 1 ]]; then
+  mars_compose --profile analytics up -d --wait --wait-timeout 240 umami
+  mars_umami_harden
+  echo "Umami is up (127.0.0.1:3001), country-only trigger applied"
+else
+  mars_compose --profile analytics rm -sf umami >/dev/null 2>&1 || true
+fi
 mars_compose up -d caddy
 if [[ "$caddy_changed" -eq 1 ]]; then
   mars_compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile

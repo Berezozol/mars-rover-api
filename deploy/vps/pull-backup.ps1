@@ -10,7 +10,7 @@
     by hand: ssh deploy@<host>).
 
     Steps:
-      1. ask the server for the newest mars-<stamp>.dump.sha256 (backup.sh writes it only after
+      1. ask the server for the newest mars-<stamp>.dump.sha256 (then the same for umami-<stamp>.dump, when it exists) (backup.sh writes it only after
          pg_restore --list read the archive, so a dump with a checksum is a verified dump);
       2. if that dump is already in the local directory, stop (nothing to do);
       3. scp the dump and its checksum to *.partial files, compare size with the server and
@@ -74,24 +74,18 @@ function Invoke-Scp([string]$RemoteFile, [string]$LocalName) {
     if ($LASTEXITCODE -ne 0) { throw "scp of $RemoteFile failed with exit code $LASTEXITCODE" }
 }
 
-$exitCode = 0
-$partials = @()
-Push-Location -LiteralPath $LocalDir
-try {
-    if (-not $HostName) { throw 'No server address: pass -HostName or set the MARS_VPS_HOST variable.' }
-    foreach ($exe in @($ssh, $scp)) {
-        if (-not (Test-Path -LiteralPath $exe)) { throw "Not found: $exe (Windows optional feature 'OpenSSH Client')" }
-    }
-    $script:BaseOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=yes')
-    if ($IdentityFile) { $script:BaseOptions += @('-i', $IdentityFile) }
-
-    Write-Log "Pull started: $User@$HostName`:$RemoteDir -> $LocalDir"
-
-    $listing = Invoke-Ssh "ls -1 $RemoteDir | grep -E '^mars-[0-9]{8}-[0-9]{6}\.dump\.sha256$' | sort | tail -n 1"
+# Downloads the newest verified dump of one kind (prefix 'mars' or 'umami') and rotates the local
+# copies. A missing dump is an error for 'mars' and a skipped step for 'umami'.
+function Get-NewestDump([string]$Prefix) {
+    $listing = Invoke-Ssh "ls -1 $RemoteDir | grep -E '^$Prefix-[0-9]{8}-[0-9]{6}\.dump\.sha256$' | sort | tail -n 1"
     $sumName = ("$listing").Trim()
-    if (-not $sumName) { throw 'The server has no verified backup (no mars-*.dump.sha256).' }
+    if (-not $sumName) {
+        if ($Prefix -eq 'mars') { throw 'The server has no verified backup (no mars-*.dump.sha256).' }
+        Write-Log "No $Prefix-*.dump.sha256 on the server: skipped"
+        return
+    }
     # The name comes from the server: accept only the exact expected shape.
-    if ($sumName -notmatch '^mars-\d{8}-\d{6}\.dump\.sha256$') { throw "Unexpected file name from the server: $sumName" }
+    if ($sumName -notmatch "^$Prefix-\d{8}-\d{6}\.dump\.sha256$") { throw "Unexpected file name from the server: $sumName" }
     $dumpName = $sumName -replace '\.sha256$', ''
 
     if ((Test-Path -LiteralPath $dumpName) -and (Test-Path -LiteralPath $sumName)) {
@@ -101,7 +95,7 @@ try {
         $remoteSize = [int64]((Invoke-Ssh "stat -c %s $RemoteDir/$dumpName") | Select-Object -First 1)
         $partDump = "$dumpName.partial"
         $partSum = "$sumName.partial"
-        $partials = @($partDump, $partSum)
+        $script:partials = @($partDump, $partSum)
 
         Write-Log ("Downloading {0} ({1:N1} MB)" -f $dumpName, ($remoteSize / 1MB))
         Invoke-Scp $dumpName $partDump
@@ -118,21 +112,44 @@ try {
 
         Move-Item -LiteralPath $partDump -Destination $dumpName
         Move-Item -LiteralPath $partSum -Destination $sumName
-        $partials = @()
+        $script:partials = @()
         Write-Log "Backup OK: $dumpName (size and SHA-256 match)"
     }
 
     # Retention: newest $Keep dumps (names sort by timestamp).
-    $old = @(Get-ChildItem -LiteralPath $LocalDir -Filter 'mars-*.dump' |
+    $old = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$Prefix-*.dump" |
         Sort-Object Name -Descending | Select-Object -Skip $Keep)
     foreach ($f in $old) {
         Remove-Item -LiteralPath $f.FullName
         Remove-Item -LiteralPath ($f.FullName + '.sha256') -ErrorAction SilentlyContinue
         Write-Log "Rotated out: $($f.Name)"
     }
+}
+
+$exitCode = 0
+$partials = @()
+
+Push-Location -LiteralPath $LocalDir
+try {
+    if (-not $HostName) { throw 'No server address: pass -HostName or set the MARS_VPS_HOST variable.' }
+    foreach ($exe in @($ssh, $scp)) {
+        if (-not (Test-Path -LiteralPath $exe)) { throw "Not found: $exe (Windows optional feature 'OpenSSH Client')" }
+    }
+    $script:BaseOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=yes')
+    if ($IdentityFile) { $script:BaseOptions += @('-i', $IdentityFile) }
+
+    Write-Log "Pull started: $User@$HostName`:$RemoteDir -> $LocalDir"
+
+    Get-NewestDump 'mars'
 
     # Tell the server this computer has the newest backup (host-check.sh watches the age).
     Invoke-Ssh "touch $RemoteDir/.last-pulled" | Out-Null
+
+    # The Umami database dump (backup.sh writes umami-<stamp>.dump next to the weekly mars dump).
+    # After the mars dump and its touch, so a problem here never hides a good mars copy; it still
+    # makes the run fail (exit code 1), so that the scheduled task shows it. A server without
+    # Umami has no such file and the step is skipped.
+    Get-NewestDump 'umami'
 }
 catch {
     Write-Log "PULL FAILED: $($_.Exception.Message)"

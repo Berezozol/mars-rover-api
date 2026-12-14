@@ -88,6 +88,93 @@ _mars_pin_problems() {
   return 0
 }
 
+# Umami (README, "12. Umami"): true only when .env says UMAMI_ENABLED=true (anything else = off).
+mars_umami_enabled() {
+  [[ "$(env_get UMAMI_ENABLED)" == "true" ]]
+}
+
+# Fails (message on stderr) when Umami is enabled but a secret is missing: compose.yml has no
+# `:?` for them (it would stop every command while Umami is off).
+mars_umami_check_env() {
+  local k bad=0
+  for k in UMAMI_DB_PASSWORD UMAMI_APP_SECRET STATS_BASIC_AUTH_HASH STATS_GATE_TOKEN; do
+    if [[ -z "$(env_get "$k")" ]]; then
+      echo "UMAMI_ENABLED=true but $k is empty in $ENV_FILE (README, \"12. Umami\")" >&2
+      bad=1
+    fi
+  done
+  # bcrypt with cost 4-6: every request that passes the pre-filter pays one hash, a high cost
+  # would make a known user name an expensive target.
+  if [[ -n "$(env_get STATS_BASIC_AUTH_HASH)" ]] && ! [[ "$(env_get STATS_BASIC_AUTH_HASH)" =~ ^\$2[aby]\$0[4-6]\$ ]]; then
+    echo "STATS_BASIC_AUTH_HASH must be a bcrypt hash of cost 04-06 (caddy hash-password --bcrypt-cost 4 --plaintext '<password>'; single quotes in .env)" >&2
+    bad=1
+  fi
+  # The user name feeds the pre-filter of basic auth (mars_stats_basic_prefix): printable, and
+  # "<user>:" a whole number of 3-byte base64 groups, so that the filter matches the user exactly.
+  if ! mars_stats_basic_prefix >/dev/null; then
+    echo "STATS_BASIC_AUTH_USER must be [A-Za-z0-9_.-] and its length + 1 a multiple of 3 (5 or 8 or 11 characters: stats, admin, mars-ops)" >&2
+    bad=1
+  fi
+  # The gate cookie value goes into a Caddy regular expression: lower-case hex, 32 random bytes.
+  if [[ -n "$(env_get STATS_GATE_TOKEN)" ]] && ! [[ "$(env_get STATS_GATE_TOKEN)" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "STATS_GATE_TOKEN must be 64 lower-case hex characters (openssl rand -hex 32)" >&2
+    bad=1
+  fi
+  return "$bad"
+}
+
+# Stable base64 prefix of the Authorization header's credentials: base64("<user>:") cut at a whole
+# number of 3-byte groups (the rest depends on the password). The Caddyfile of stats.solindex.net
+# answers 401 without hashing to any other Authorization header (README, "12. Umami", "basic auth
+# cost"). Prints the prefix; fails (prints nothing) when the user is no good for it. Only the
+# user name whose "<user>:" is a multiple of 3 bytes gives an exact match (longer names would share
+# the prefix with others; they would still be refused, but by a hash).
+mars_stats_basic_prefix() {
+  local LC_ALL=C user n
+  user="$(env_get STATS_BASIC_AUTH_USER)"
+  user="${user:-stats}"
+  [[ "$user" =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+  n=$(( ${#user} + 1 ))
+  (( n % 3 == 0 )) || return 1
+  printf '%s:' "$user" | base64 -w0
+}
+
+# update.sh keeps the prefix in .env as well, so that a plain `docker compose up -d` typed by hand
+# (which does not source this file) recreates Caddy with the same value instead of locking the panel.
+mars_umami_write_prefix() {
+  local p
+  p="$(mars_stats_basic_prefix)" || return 1
+  if grep -q '^STATS_BASIC_AUTH_PREFIX=' "$ENV_FILE"; then
+    sed -i "s|^STATS_BASIC_AUTH_PREFIX=.*|STATS_BASIC_AUTH_PREFIX=$p|" "$ENV_FILE"
+  else
+    printf '\nSTATS_BASIC_AUTH_PREFIX=%s\n' "$p" >>"$ENV_FILE"
+  fi
+}
+
+# The Caddyfile carries the site block stats.solindex.net as soon as it is released; Caddy then asks
+# Let's Encrypt for its certificate and retries (log noise, rate limits) until the DNS records exist.
+# Refuses to go on (README, "12. Umami", step 1) while the name does not resolve to an IPv4 address;
+# a missing IPv6 address is only a warning. getent uses the resolver of the host, like Caddy.
+mars_umami_check_dns() {
+  local host="${STATS_HOST:-$(env_get STATS_HOST)}"
+  host="${host:-stats.solindex.net}"
+  if ! getent ahostsv4 "$host" >/dev/null 2>&1; then
+    echo "DNS: $host has no A record yet: create A and AAAA records first (README, \"12. Umami\", step 1)" >&2
+    return 1
+  fi
+  getent ahostsv6 "$host" >/dev/null 2>&1 || echo "WARNING: $host has no AAAA record (README, \"12. Umami\", step 1)" >&2
+  return 0
+}
+
+# Privacy hardening of the Umami database (trigger: country only). Needs Umami started once
+# (its migrations create the tables). Idempotent. Runs as the role `umami`, not as the superuser:
+# the owner of the tables can replace the trigger function, so it must not run with superuser rights.
+mars_umami_harden() {
+  local dir
+  dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  mars_compose exec -T db psql -U umami -d umami -q -v ON_ERROR_STOP=1 -f - <"$dir/umami-harden.sql"
+}
+
 # Value of KEY from .env without sourcing the file (no code execution, no quotes handling
 # beyond stripping one pair of surrounding quotes). Prints nothing when unset or commented out.
 env_get() {
@@ -304,3 +391,9 @@ mars_prune_frontend() {
     docker image inspect "mars-rover-api:$tag" >/dev/null 2>&1 || rm -rf -- "$d"
   done
 }
+
+# compose.yml hands this to Caddy (STATS_BASIC_AUTH_PREFIX; the shell wins over .env, so every script
+# that sources this file passes the fresh value). `!` is no base64 character: with a bad user name
+# the panel refuses every login (fail closed).
+STATS_BASIC_AUTH_PREFIX="$(mars_stats_basic_prefix 2>/dev/null || true)"
+export STATS_BASIC_AUTH_PREFIX="${STATS_BASIC_AUTH_PREFIX:-!}"

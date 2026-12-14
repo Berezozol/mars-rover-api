@@ -372,6 +372,10 @@ main {
   font-size: var(--fs-sm);
 }
 
+.footer-privacy {
+  margin: var(--s2) 0 0;
+}
+
 /* ---------- Components ---------- */
 .card {
   background: var(--surface);

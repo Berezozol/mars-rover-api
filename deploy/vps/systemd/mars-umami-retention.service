@@ -1,0 +1,17 @@
+[Unit]
+Description=Umami retention of the Mars Rover API (deletes events older than UMAMI_RETENTION_DAYS)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+# Exit code 0 = success (also when Umami was never enabled: no database, nothing to do).
+# Failures send a Telegram message and leave the unit failed:
+#   systemctl status mars-umami-retention.service
+ExecStart=/srv/mars/repo/deploy/vps/umami-retention.sh
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+Nice=10
+IOSchedulingClass=idle

@@ -15,6 +15,7 @@ from app.services.key_mail import SEND_JOB_SECONDS, KeyMailOutbox, send_key_mail
 from app.services.location_sync import LocationSyncService
 from app.services.sample_sync import SampleSyncService
 from app.services.sync import SyncResult, SyncService
+from app.services.usage import UsageService, flush_usage, rollup_usage
 from app.sources.http import UpstreamClient
 from app.sources.registry import SYNCABLE_ROVERS, build_adapter
 
@@ -239,3 +240,49 @@ class ApiKeyScheduler:
 
     async def _cleanup(self) -> None:
         await cleanup_api_keys(self._session_factory, self._settings, datetime.now(UTC))
+
+
+USAGE_FLUSH_JOB_ID = "api-usage-flush"
+USAGE_ROLLUP_JOB_ID = "api-usage-rollup"
+
+
+class UsageScheduler:
+    """Writes the request statistics every USAGE_FLUSH_SECONDS and sums up the clients of the
+    finished day at 00:10 UTC (and once at start, for days that passed while it was down)."""
+
+    def __init__(self, service: UsageService, settings: Settings) -> None:
+        self._service = service
+        self._settings = settings
+        self._scheduler = AsyncIOScheduler(timezone=UTC)
+
+    def start(self) -> None:
+        """Schedule the jobs and start; call inside the event loop."""
+        common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": None}
+        self._scheduler.add_job(
+            flush_usage,
+            "interval",
+            args=[self._service],
+            seconds=self._settings.usage_flush_seconds,
+            id=USAGE_FLUSH_JOB_ID,
+            replace_existing=True,
+            **common,
+        )
+        self._scheduler.add_job(
+            rollup_usage,
+            "cron",
+            args=[self._service],
+            hour=0,
+            minute=10,
+            id=USAGE_ROLLUP_JOB_ID,
+            next_run_time=datetime.now(UTC),
+            replace_existing=True,
+            **common,
+        )
+        self._scheduler.start()
+        logger.info("Usage scheduler started flush_seconds=%d", self._settings.usage_flush_seconds)
+
+    async def shutdown(self) -> None:
+        """Stop scheduling and write what is still in memory (a failure is only logged)."""
+        if self._scheduler.running:
+            self._scheduler.shutdown(wait=False)
+        await flush_usage(self._service)

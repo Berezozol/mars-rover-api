@@ -36,8 +36,16 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/pg_owner_password
       # Read by db-roles.sql (psql \getenv) to create/refresh the mars_app role.
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      # Read by db-roles.sql to create/refresh the role and database `umami` (Umami analytics,
+      # deploy/README.md, "12. Umami"). Empty = the Umami part of db-roles.sql is skipped.
+      UMAMI_DB_PASSWORD: ${UMAMI_DB_PASSWORD:-}
     secrets:
       - pg_owner_password
+    # `default` for the app, `analytics` for umami: the two clients of the database never share a
+    # network (the app cannot reach umami and the other way round).
+    networks:
+      - default
+      - analytics
     # Sized for 12 GB RAM / 6 vCPU shared with the app (3 GB) and Caddy. shared_buffers is
     # 1/4 of the memory limit below; the rest is left to the OS page cache.
     command:
@@ -136,6 +144,12 @@ services:
       # the app serves the developer page at / and a build published later is seen only after
       # `docker compose up -d --force-recreate app`.
       FRONTEND_DIST_DIR: /srv/www/current
+      # The app receives the whole .env (env_file above); the analytics secrets are not its
+      # business, so they are blanked here (environment wins over env_file).
+      UMAMI_DB_PASSWORD: ""
+      UMAMI_APP_SECRET: ""
+      STATS_BASIC_AUTH_HASH: ""
+      STATS_GATE_TOKEN: ""
     # Cache of converted Spirit/Opportunity full-size images (MER_IMAGE_CACHE_*, see .env).
     # Named volume, so that uid 10001 (user app) can write to it; it can be deleted at any
     # time (images are converted again on demand).
@@ -185,6 +199,66 @@ services:
       - no-new-privileges:true
     logging: *logging
 
+  # Umami web analytics (profile `analytics`, started by update.sh only when UMAMI_ENABLED=true in
+  # .env). Own database and role `umami` in the db container above (created by db-roles.sql);
+  # Umami applies its own schema migrations when it starts (as the owner of its database).
+  # Reached only on the loopback: Caddy sends /_s/s.js and POST /_s/api/send of solindex.net
+  # and the panel stats.solindex.net (basic auth) here. Image: deploy/README.md, "12. Umami".
+  # Read-only root file system works (stand test); COLLECT_API_ENDPOINT must stay unset, because
+  # it makes Umami rewrite public/script.js at start.
+  umami:
+    image: ${UMAMI_IMAGE:-ghcr.io/umami-software/umami:postgresql-latest@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0}
+    profiles: ["analytics"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Own network (shared only with db), NOT `default`: a compromised Umami cannot reach the app or
+    # its port. The network is an ordinary bridge, not `internal: true`: Docker does not publish
+    # ports of containers that sit only on internal networks, and Caddy (host network) reaches Umami
+    # through this published loopback port. Side effect: Umami can open outbound connections
+    # (telemetry and update checks are switched off in its settings below).
+    networks:
+      - analytics
+    ports:
+      - "127.0.0.1:3001:3000"
+    # No `:?` on the two secrets on purpose: Compose evaluates it for every command, also while
+    # the profile is off, and would stop update.sh on a server that has no Umami. update.sh
+    # refuses to start the service when UMAMI_ENABLED=true and either is empty.
+    environment:
+      # connection_limit keeps the Prisma pool (default: CPUs*2+1) under the role limit of 20.
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-}@db:5432/umami?connection_limit=10
+      APP_SECRET: ${UMAMI_APP_SECRET:-}
+      # No calls home (telemetry, update check).
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+      # The tracker is served as /s.js (Caddy exposes it as /_s/s.js); /script.js still exists
+      # in Umami, Caddy does not pass it.
+      TRACKER_SCRIPT_NAME: s.js
+      # Visitor address from the header Caddy sets (X-Forwarded-For = the real peer). Without
+      # this Umami would use the first header of its own list.
+      CLIENT_IP_HEADER: x-forwarded-for
+      # The visitor hash (website + address + User-Agent + salt) changes every UTC month; no
+      # cookie, address never stored.
+      SALT_ROTATION: month
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/heartbeat').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    logging: *logging
+
   caddy:
     # Pinned by digest (multi-arch index); override with CADDY_IMAGE in .env (deploy/README.md, "Pin images").
     image: ${CADDY_IMAGE:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
@@ -193,6 +267,24 @@ services:
     # 127.0.0.1:8000. It listens on 80 and 443 of the host; ufw and the Contabo firewall
     # allow those. Its admin API listens on localhost:2019 only (used by `caddy reload`).
     network_mode: host
+    # Read by the Caddyfile ({$NAME}): switch and credentials of the Umami sites (README, "12. Umami").
+    # UMAMI_ENABLED=false (default): /_s/ and stats.solindex.net answer 404. STATS_BASIC_AUTH_HASH
+    # is a bcrypt hash (caddy hash-password --bcrypt-cost 4), written in .env in single quotes. The
+    # default AAAA is a placeholder that is no hash (it only lets the Caddyfile load while Umami is
+    # off: Caddy refuses an empty value); with a wrong hash the panel refuses every login (fail
+    # closed). STATS_GATE_TOKEN is the value of the cookie that the bearer bypass of the panel needs
+    # (Caddyfile, stats.solindex.net); the Caddyfile demands 64 lower-case hex characters, so the
+    # default `unset` closes the bypass (fail closed). STATS_BASIC_AUTH_PREFIX is computed by lib.sh
+    # from STATS_BASIC_AUTH_USER (base64 of "<user>:"), written into .env by update.sh and exported by the scripts; it lets
+    # the Caddyfile refuse a request with any other Authorization header WITHOUT a bcrypt hash. The
+    # default `!` (no base64 character) refuses every login: a missing value locks the panel instead
+    # of opening it (fail closed).
+    environment:
+      UMAMI_ENABLED: ${UMAMI_ENABLED:-false}
+      STATS_BASIC_AUTH_USER: ${STATS_BASIC_AUTH_USER:-stats}
+      STATS_BASIC_AUTH_HASH: ${STATS_BASIC_AUTH_HASH:-AAAA}
+      STATS_BASIC_AUTH_PREFIX: ${STATS_BASIC_AUTH_PREFIX:-!}
+      STATS_GATE_TOKEN: ${STATS_GATE_TOKEN:-unset}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Web interface files: www/<tag>/ per release, www/current -> the active one (update.sh,
@@ -225,8 +317,11 @@ services:
     # at 0.44 MB and 2.1 GB only if every connection held an 8 MB answer, which the app's
     # per-address concurrency limits do not allow. GOMEMLIMIT is not set: most of that memory
     # is kernel socket buffers, which the Go limit does not see. Host budget: db 4g + app 3g +
-    # caddy 2g = 9g of 12 GB.
+    # caddy 2g = 9g of 12 GB (+ umami 768m when it runs = 9.75g).
     mem_limit: 2g
+    # Two of six vCPUs: a flood of basic-auth attempts (bcrypt) or TLS handshakes cannot take
+    # the whole machine from the database and the app.
+    cpus: 2
     pids_limit: 512
     logging: *logging
 
@@ -246,6 +341,10 @@ networks:
       config:
         - subnet: 172.28.0.0/24
           gateway: 172.28.0.1
+  # umami and db only (profile analytics). No fixed subnet: nothing refers to its addresses; Docker
+  # picks a free one (check `docker network ls` / `ip route` if it ever clashes with another range).
+  analytics:
+    name: mars_analytics
 
 # Explicit names: they do not depend on the project name. The live volume with the database
 # is mars_pgdata; do not rename the project (`mars`) or the volumes, otherwise Compose

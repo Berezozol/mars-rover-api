@@ -120,6 +120,7 @@ Contabo): explicit A/AAAA for the apex, `api` and `www` (no wildcard since 2026-
 | `api.solindex.net` | the API (v1, v2, `/health`, `/developers`, `/llms.txt`) |
 | `solindex.net` | Sol Index (assets and top-level files are served by Caddy from `/srv/mars/www`; the pages, `index.html`, by the app from the same directory: `200` for a route of the build, a real `404` for any other path); the API paths work here too |
 | `www.solindex.net` | `301` to `https://solindex.net{uri}` |
+| `stats.solindex.net` | Umami panel (basic auth + Umami login); `404` while Umami is off; section 12 |
 
 Done once by hand on 2026-11-22 and recorded in `deploy/vps/bootstrap.sh` (idempotent): user
 `deploy` (key, sudo without password, group `docker`); root login, password login and the
@@ -142,17 +143,18 @@ Files in `deploy/vps/`:
 
 | File | What |
 |---|---|
-| `compose.yml` | project `mars`: `db` (Postgres 16 tuned for 12 GB, memory limit 4 GB), `app` (`mars-rover-api:<commit>`, `127.0.0.1:8000`, 3 GB, read-only root file system), `migrate` (one-off Alembic as the owner role), `caddy` (host network, minimal capabilities); fixed subnet `172.28.0.0/24`; volumes `mars_pgdata`, `mars_mer_images`, `mars_caddy_data` |
-| `db-roles.sql` | idempotent creation of the restricted role `mars_app` and its grants |
+| `compose.yml` | project `mars`: `db` (Postgres 16 tuned for 12 GB, memory limit 4 GB), `app` (`mars-rover-api:<commit>`, `127.0.0.1:8000`, 3 GB, read-only root file system), `migrate` (one-off Alembic as the owner role), `caddy` (host network, minimal capabilities, 2 CPUs), `umami` (profile `analytics`, `127.0.0.1:3001`, 768 MB, only when `UMAMI_ENABLED=true`, on its own network `mars_analytics` shared only with `db`); fixed subnet `172.28.0.0/24` for the app; volumes `mars_pgdata`, `mars_mer_images`, `mars_caddy_data` |
+| `db-roles.sql` | idempotent creation of the restricted role `mars_app` and its grants; with `UMAMI_DB_PASSWORD` also the role and database `umami` |
+| `umami-harden.sql`, `umami-retention.sh` | Umami database: country-only trigger; deletion of events older than `UMAMI_RETENTION_DAYS` (section 12); both run as the database role `umami`, never as the superuser |
 | `Caddyfile` | HTTPS, one upstream for both hosts, `www` redirect, admin closed (404), `/docs`, `/redoc`, `/openapi.json` of the site host redirected to the API host, unknown Host aborted (`strict_sni_host` and catch-all sites), URL/header/body limits, timeouts, HSTS, Content-Security-Policy per kind of response, no `Server`/`Via`, the web interface assets and top-level files served by Caddy itself (compressed there; nothing else is compressed by Caddy, the pages come from the app), JSON logs without credentials |
 | `.env.example` | all variables of the VPS `.env` |
 | `update.sh` | pull, build, copy compose/Caddyfile, stage the web interface files, backup, migrate, activate the files, restart, health check |
 | `publish-frontend.sh` | `publish-frontend.sh <tag>`: Caddy and the app serve the web interface of that image, and the app is recreated to read it (after a rollback of the app); without arguments it lists the staged releases |
-| `backup.sh`, `restore.sh`, `verify-backup.sh` | weekly dump (4 kept), pre-update dump (3 kept) and pre-import dump (2 kept) with `.sha256`, restore, weekly restore test |
+| `backup.sh`, `restore.sh`, `verify-backup.sh` | weekly dump (4 kept; plus `umami-<stamp>.dump` when Umami exists), pre-update dump (3 kept) and pre-import dump (2 kept) with `.sha256`, restore, weekly restore test |
 | `pull-backup.ps1` | runs on the owner's Windows computer: downloads the newest verified dump (size and SHA-256 checked), keeps 12 |
 | `host-check.sh` | disk, memory, containers, `/health`, HTTPS, backup age -> Telegram |
 | `rad-import.sh`, `weather-import.sh`, `rad-sync.sh` | import of an export file (status, backup, import, status), monthly `rad sync` (7a) |
-| `systemd/` | timers: `mars-backup` (Sunday 02:30 UTC), `mars-verify-backup` (Sunday 03:30 UTC), `mars-hostcheck` (every 5 min), `mars-rad-sync` (1st of the month, 06:00 UTC; enable after the RAD import, 7a); `mars-limits.service` (loads the nftables limits at boot, enabled by `limits.sh apply`) |
+| `systemd/` | timers: `mars-backup` (Sunday 02:30 UTC), `mars-verify-backup` (Sunday 03:30 UTC), `mars-hostcheck` (every 5 min), `mars-umami-retention` (daily 04:10 UTC; section 12), `mars-rad-sync` (1st of the month, 06:00 UTC; enable after the RAD import, 7a); `mars-limits.service` (loads the nftables limits at boot, enabled by `limits.sh apply`) |
 | `limits.sh` | per-client connection and new-connection limits on TCP 80/443 in nftables (`mars-limits.service` loads them at boot); `apply`, `check`, `status`, `remove`; see "Edge limits" |
 | `bootstrap.sh` | server preparation (already applied), installs the units |
 | `lib.sh` | helpers sourced by the scripts |
@@ -848,6 +850,8 @@ MAST_LEFT 96.7 %, MAST_RIGHT 98.2 %, MAHLI 99.5 %, MARDI 84.5 %). Check
 | Wrong client IPs (everyone limited together) | app access log | fix `FORWARDED_ALLOW_IPS` to the peer address seen there |
 | Clients get `503 Service Unavailable` as plain text; `docker compose logs app` shows "Exceeded concurrency limit" | `docker compose logs --tail 200 app`; `docker compose exec db psql -U mars -d mars -c "SELECT state, count(*) FROM pg_stat_activity GROUP BY 1"`; `ss -tn state established '( sport = :443 )' \| awk '{print $4}' \| sort \| uniq -c \| sort -rn \| head` | uvicorn's ceiling (`UVICORN_LIMIT_CONCURRENCY`) is reached: slow readers or a flood. Find the source address in the Caddy log; `limits.sh status` shows whether the nftables counters rise. `host-check.sh` alerts (it reads `/health` on 127.0.0.1:8000); the Docker health check stays green on purpose. Raising the ceiling does not help against a flood |
 | A visitor reports that the site does not load, others are fine | `sudo bash /srv/mars/repo/deploy/vps/limits.sh status`: a rising `counter` in a rule named `conn ...` or `rate ...` | nftables limits (one address or `/48` over its budget, often a shared NAT). Proof: the same visitor on mobile data works. Relief: raise the number (`CONN_MAX_V4=400 limits.sh apply`) or `limits.sh remove` while investigating |
+| Telegram "container umami ..." / "umami /api/heartbeat ..." | `docker compose --profile analytics ps -a umami`, `docker compose logs --tail 200 umami` | only statistics are lost, the site is fine. Most likely the database (`docker compose ps db`) or a bad `UMAMI_APP_SECRET`/`UMAMI_DB_PASSWORD` after an edit of `.env`. Restart: `docker compose --profile analytics up -d umami`. Section 12 |
+| Telegram "database umami is ... MB" | `docker compose exec db psql -U mars -d postgres -Atc "select pg_size_pretty(pg_database_size('umami'))"`, `docker compose --profile analytics ps -a umami`, `docker compose logs caddy \| grep _s/api/send` | a flood of events (or a retention job that stopped) fills the shared database volume. From `UMAMI_DB_STOP_GB` the guard has stopped Umami itself. Recovery in section 12, "Disk guard" |
 | App log: `permission denied for ...` | `docker compose logs --tail 100 app` | the restricted role lacks a grant: run `update.sh --skip-pull` (re-applies `db-roles.sql`); if it persists, the new code needs owner rights: a code or `db-roles.sql` change, not the owner password |
 
 ### 9. Edge limits
@@ -1213,6 +1217,257 @@ docker image ls mars-rover-api                 # the images of the releases to p
    `Caddyfile` in the repository (or `git revert` the commit) and `update.sh --skip-pull`.
    Then the remaining rows of "Checks after a rollout" from outside (Unknown Host, docs, headers,
    smoke), and open `/docs` and `/redoc` on `api.solindex.net` in a browser.
+### 12. Umami (web analytics, stage 23 part A)
+
+Visit statistics for the web interface: a self-hosted Umami in its own container, its own database
+`umami` (role `umami`) in the same Postgres, collection under `solindex.net/_s/`, the panel on
+`stats.solindex.net` behind two locks. Off by default (`UMAMI_ENABLED` unset). Spec:
+`docs/proposals/stage-23-analytics.md`. Nothing of it is reachable or running until the steps below.
+
+**What was verified on the stand (2026-12-13)**, image `ghcr.io/umami-software/umami:postgresql-latest`,
+version 3.5.1 (Next.js 16, Node 22), digest of the multi-arch index
+`sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0` (pinned in `compose.yml`;
+amd64 image about 1.4 GB on disk). The image has no version tag we could find
+(`postgresql-v3.5.1` does not exist), so the pin is the digest; move it deliberately ("Pin images"):
+
+| Point | Result |
+|---|---|
+| Port, user, root file system | port 3000, user `nextjs` (uid 1001), runs with `read_only`, `cap_drop: ALL`, `no-new-privileges`, `tmpfs /tmp`; idle memory about 190 MB |
+| Variables used | `DATABASE_URL`, `APP_SECRET` (refuses to start without it), `TRACKER_SCRIPT_NAME`, `CLIENT_IP_HEADER`, `SALT_ROTATION`, `DISABLE_TELEMETRY`, `DISABLE_UPDATES`, `IGNORE_IP`, `DISABLE_BOT_CHECK`, `SKIP_LOCATION_HEADERS`, `GEOLITE_DB_PATH`. `COLLECT_API_ENDPOINT` must stay unset: at start it rewrites `public/script.js` (needs a writable image) |
+| Migrations | applied by the container itself at start (`prisma migrate deploy`, 27 migrations, about 20 s on an empty database) as the role in `DATABASE_URL`; that role must own its database (`db-roles.sql` does it). Needs PostgreSQL 9.4+ (we run 16) |
+| First login | `admin` / `umami`; the API answers `passwordChangeRequired: true`. `POST /api/me/password` with `currentPassword`, `newPassword`; afterwards the old password gives 401 |
+| Cookies | none: no `Set-Cookie` from any endpoint. The session token is in the response body and sent back in the header `x-umami-cache`; the panel keeps its login token in the browser's local storage, not in a cookie |
+| Visitor identity | hash of website id + address + `User-Agent` + salt; address and `User-Agent` are not stored (no such columns in `website_event` and `session`). Salt rotation: default and `month` give identical ids, `day` differs, so the visitor id changes every UTC month (we set `SALT_ROTATION=month` explicitly) |
+| Address header | `CLIENT_IP_HEADER=x-forwarded-for` is honoured (different `X-Forwarded-For` gave different visitors); Caddy sets that header to the real peer |
+| Bots | requests whose `User-Agent` is a bot or `curl` get `{"beep":"boop"}` and nothing is stored |
+| GeoIP | bundled GeoLite2 City file; stores `country`, `region` and `city` in `session`. No setting keeps only the country, so `umami-harden.sql` adds a trigger that blanks `region` and `city` on every insert/update (tested), and the retention job blanks anything older. A restored dump keeps the trigger |
+| Stored per event | `website_event`: URL path and query (the tracker is configured to send no query), referrer path/query/domain, page title, hostname, UTM and click-id fields, event name; `session`: browser, OS, device, screen, language, country. Nothing else |
+| Tracker | `GET /s.js` (our name via `TRACKER_SCRIPT_NAME`; `/script.js` also exists, Caddy does not pass it), 9.5 KB. Attributes read: `data-website-id`, `data-host-url`, `data-auto-track`, `data-do-not-track`, `data-domains`, `data-exclude-search`, also `data-exclude-hash`, `data-salt-rotation`, `data-tag`, `data-performance`, `data-errors`. Events are posted to `<data-host-url>/api/send` (so `https://solindex.net/_s` gives `/_s/api/send`) with `credentials: omit` |
+| `data-auto-track="false"` | NO view is sent by itself, not even the first one: the page must call `umami.track(...)` for every view, the landing page included (browser test) |
+| Manual call | `umami.track(props => ({...props, url: path}))` sends a view with that URL; `umami.track()` sends the page URL (query removed by `data-exclude-search`, hash kept). Referrer: `document.referrer` of the landing page for every manual view (with auto-track off Umami does not follow internal navigation), so the "referrers" report will not show internal links |
+| Do Not Track | with `data-do-not-track="true"` nothing is sent when `navigator.doNotTrack` is `1` (browser test); `window.umami` still exists then |
+| Opt-out | local storage key `umami.disabled` (any non-empty value): nothing is sent, `window.umami` still exists (browser test) |
+| `data-domains` | the tracker sends only on the listed host names; pages on `api.solindex.net` are not counted |
+| Collection endpoint | `POST /api/send`, JSON `{"type":"event","payload":{...}}`, `200` with `{"cache","sessionId","visitId"}`; `GET` gives 405 |
+| Heartbeat | `GET /api/heartbeat` gives `{"ok":true}` (used by the container health check and `host-check.sh`) |
+| Outbound traffic | `DISABLE_TELEMETRY=1`, `DISABLE_UPDATES=1`; one established connection (to the database) in a running container |
+| Retention | none built in: `umami-retention.sh` (timer `mars-umami-retention`, daily 04:10 UTC) deletes events older than `UMAMI_RETENTION_DAYS` (default 400), their data, and sessions with no event left; tested twice (second run deletes nothing) |
+| Headers of Umami | it sends its own CSP (`frame-ancestors 'self'`), `Access-Control-Allow-Origin: *` and `X-Powered-By: Next.js`; Caddy strips all `Access-Control-*` headers and `X-Powered-By` on every Umami answer, and on the panel adds a second policy `frame-ancestors 'none'` (both are enforced, the strictest wins) |
+| Panel API login | the panel sends `Authorization: Bearer <token>` on EVERY API call, the login included (`Bearer undefined`, tested with Chromium), which replaces the browser's basic-auth header; so basic auth cannot guard those calls. The gate cookie described under "Rules of the Caddy blocks" does |
+| Caddy path matchers | `path` and `path_regexp` CLEAN the path before matching (`/_s/./s.js` matched like `/_s/s.js`, `/api/./me` like `/api/me`, while Umami received the dots); dot segments are therefore rejected with a CEL expression on the uncleaned `{http.request.uri.path}` (`400`) |
+| Dashboard behind the Caddyfile | tested with Chromium against a local Caddy (same Caddyfile, only the upstream address replaced): login, the websites list, a website's overview, events, sessions, realtime, compare, settings, profile, dashboard; an event posted through `/_s/api/send` shows up as 1 visitor. `/api/config`, `/api/share*`, `/api/scripts/*` and `/api/heartbeat` are not used by the panel (the configuration is embedded in the page) |
+| Basic auth cost | Caddy compares an UNKNOWN user name with a built-in dummy hash of cost 14, whatever cost our own hash has. Measured on the stand (Caddy limited to 2 CPUs, 4 keep-alive connections, random `Basic` credentials, 8 s): 6 requests/s, 767 ms each, Caddy at 100% CPU, so a handful of connections would stop `solindex.net` and `api.` too. Cure: the "Basic-auth pre-filter" described below (after it: 3708 requests/s, median 1.0 ms), plus our own hash at cost 4 |
+| Role limits | `ALTER ROLE umami CONNECTION LIMIT 20` and `SET statement_timeout = '10s'` (db-roles.sql): Umami's 27 migrations and the dashboard (login, websites list) work with both (stand test); a flood of events cannot use up `max_connections` of the shared Postgres or leave long queries behind |
+| Maintenance databases | `db-roles.sql` revokes `CONNECT` on `postgres` and `template1` from PUBLIC (otherwise `umami` or `mars_app` could read the catalog: roles, databases, sizes). Everything of ours that uses them connects as the superuser `mars` (backup, restore, host-check, retention, `CREATE DATABASE`), which needs no privilege; tested on a fresh stand: `psql -U umami -d postgres` and `-U mars_app -d template1` are refused |
+| Own database role | `umami-harden.sql`, `umami-retention.sh` and the dump run as the role `umami` over the local socket of the db container (it owns the database and the tables); tested: trigger, retention, `pg_dump`, restore with `pg_restore --no-owner`. As the superuser they would let a compromised Umami (owner of the tables) plant a trigger that runs with superuser rights |
+
+**Before the first release (pre-release check of the server, owner or operator):** Docker 28 or newer.
+The container port of Umami is published on `127.0.0.1:3001` and Caddy (host network) reaches it
+there. Before Docker 28 a host on the same layer-2 segment of the data centre could reach such a
+"localhost" port by sending packets with the server's MAC address and a destination of `127.0.0.1`
+(the same holds for `127.0.0.1:8000` of the app); Docker 28 adds rules that drop it. Check:
+`docker version --format '{{.Server.Version}}'` is 28.0 or higher, and
+`sudo iptables -t raw -S | grep -E '127\.0\.0\.1|3001'` shows DROP rules for packets that did not come in
+through `lo` and are addressed to `127.0.0.1` (the exact text differs between versions; what matters is
+that they exist for the published ports, 3001 included, after `umami` has started). If the version
+is older or the rules are missing, do NOT enable Umami (`UMAMI_ENABLED` stays unset): update Docker
+first, or ask for another way to publish the port.
+
+**Rollout, in this order** (as `deploy` unless stated; each step has its own check):
+
+1. **DNS (owner, Contabo panel), BEFORE the first release that contains the `stats.solindex.net`
+   block of the Caddyfile (that is: before the release of this stage, also while Umami is still off).**
+   `stats.solindex.net` A and AAAA to the same addresses as `api`. Caddy asks Let's Encrypt for the
+   certificate of every site block as soon as it loads the Caddyfile; without the DNS records it fails
+   and retries in the log (error lines about the ACME challenge for `stats.solindex.net`, and the
+   risk of hitting rate limits) until they exist. The block itself is harmless (404 while Umami is
+   off). The block is NOT switched by `UMAMI_ENABLED`: a site address cannot be conditional in a
+   Caddyfile without extra variables, so the order is DNS first. `update.sh` checks it:
+   with `UMAMI_ENABLED=true` it refuses to go on while `stats.solindex.net` has no A record, with
+   Umami off it only warns. Check from the server: `getent ahostsv4 stats.solindex.net` and
+   `getent ahostsv6 stats.solindex.net`.
+2. **Secrets in `/srv/mars/.env`** (never in the repository): `UMAMI_ENABLED=true`,
+   `UMAMI_DB_PASSWORD`, `UMAMI_APP_SECRET` (each `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`),
+   `STATS_GATE_TOKEN` (`openssl rand -hex 32`: 64 lower-case hex characters, only the caddy container
+   receives it), `STATS_BASIC_AUTH_USER` and `STATS_BASIC_AUTH_HASH`. The user name is 5, 8 or 11
+   characters of `[A-Za-z0-9_.-]` (default `stats`; `update.sh` refuses others, see the pre-filter below). The
+   basic-auth password is the first lock and the internet can try it at will, so: a random password of
+   at least 128 bits (24 or more characters from the password manager's generator, never a word or a
+   phrase), hashed with a LOW bcrypt cost:
+   `docker run --rm caddy:2.10-alpine caddy hash-password --bcrypt-cost 4 --plaintext '<password>'`,
+   the output in single quotes (`STATS_BASIC_AUTH_HASH='$2a$04$...'`). Caddy's default cost is 14, about
+   a second of one CPU per attempt, so one client could occupy every core with parallel wrong guesses;
+   cost 4 is about a millisecond (stand: 1978 wrong-password requests/s at a median of 2.0 ms) and the
+   password's length does the protecting: at 128 bits the cost factor adds nothing against guessing.
+   Do not write `STATS_BASIC_AUTH_PREFIX`: `update.sh` computes it from the user name and puts it into
+   `.env` (after changing the user run `update.sh --skip-pull`). Leave `VITE_UMAMI_WEBSITE_ID` empty for
+   now. `update.sh` refuses to start while any of the four secrets is empty or malformed.
+3. **Release** (database role and container, no tracker on the pages yet): `git pull` happens inside
+   `update.sh`; run `/srv/mars/repo/deploy/vps/update.sh`. What differs from a normal update: the `db`
+   container is recreated in step 4 (it receives `UMAMI_DB_PASSWORD`; a restart of a few seconds, the
+   app reconnects), `db-roles.sql` creates the role and database `umami` in step 5, `umami` starts
+   in step 6 (Umami migrates its schema; up to a minute), `umami-harden.sql` is applied, Caddy is
+   recreated (new environment) and reloaded. Check: `docker compose ps` shows `umami` healthy;
+   `curl -fsS http://127.0.0.1:3001/api/heartbeat`;
+   `docker compose exec db psql -U mars -d mars -c '\l'` lists `umami`;
+   `docker compose exec -T db psql -U umami -d mars -c 'select 1'` is refused (over the local socket, no
+   password on any command line: `permission denied for database "mars"`, no CONNECT);
+   `docker compose exec -T db psql -U mars -d postgres -Atc "select rolconnlimit, rolconfig from pg_roles where rolname='umami'"`
+   prints `20` and `{statement_timeout=10s}`;
+   `docker compose exec -T db psql -U umami -d postgres -c 'select 1'` is refused (no CONNECT on the maintenance databases);
+   `curl -sI https://solindex.net/_s/s.js` is `200` with `Cache-Control: public, max-age=3600`;
+   `curl -sI https://stats.solindex.net/` is `401` and carries no `Server` header (and the same with
+   `-u nobody:x` and `-u stats:wrong`: all three answer in milliseconds);
+   `curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer x' https://stats.solindex.net/api/websites`
+   is `401` WITH `WWW-Authenticate` (the gate cookie is missing, Caddy answers, not Umami);
+   `uv run python deploy/smoke.py https://api.solindex.net --umami on` passes from a computer.
+4. **Install the retention timer** (once): `sudo bash /srv/mars/repo/deploy/vps/bootstrap.sh` (copies the
+   units) or `sudo install -m 644 /srv/mars/repo/deploy/vps/systemd/mars-umami-retention.* /etc/systemd/system/`,
+   then `sudo systemctl daemon-reload && sudo systemctl enable --now mars-umami-retention.timer`.
+   Try it by hand: `/srv/mars/repo/deploy/vps/umami-retention.sh` (prints the deleted counts).
+5. **First login (owner, with the browser).** Open `https://stats.solindex.net`, enter the basic-auth user
+   and password, then Umami's login `admin` / `umami`. Umami forces a new password at once: set a long one
+   (password manager). Create ONE account for yourself if you want a name other than `admin`, and do not
+   enable "Share" links. Check: the old password `umami` gives a failed login.
+6. **Create the website:** Settings, Websites, Add: name `solindex.net`, domain `solindex.net`. Copy the
+   website id (a UUID, not a secret) into `.env` as `VITE_UMAMI_WEBSITE_ID=<uuid>`.
+7. **Release again** (`update.sh`): the web interface is rebuilt with the id and the tag is in
+   `index.html`. Check: `curl -s https://solindex.net/ | grep -o '<script defer src="/_s/s.js"[^>]*>'`.
+8. **Live check:** open `https://solindex.net/` in a browser without an ad blocker, move through 3 pages;
+   after a minute the panel shows the views with the right paths and no query strings, 1 visitor; the
+   console shows no failed requests and no CSP lines about `/_s/`. In the panel's date range pick "today".
+9. **Exclude yourself:** in the browsers you use, in the console of `solindex.net`:
+   `localStorage.setItem('umami.disabled', '1')`. (Undo: `localStorage.removeItem('umami.disabled')`.)
+   Filtering by address is not possible: Umami does not keep addresses.
+
+**Monitoring and alerts.** `host-check.sh` (every 5 min) checks the container `umami` (running, healthy)
+and `http://127.0.0.1:3001/api/heartbeat` while `UMAMI_ENABLED=true`. Test: `docker compose stop umami`,
+wait up to 5 minutes for the Telegram message, `docker compose --profile analytics start umami` and
+wait for "OK again". A stopped Umami does not affect the site: Caddy answers 502 on `/_s/`, the tracker
+loses the event silently.
+
+**Disk guard.** `POST /_s/api/send` is public, so a flood of (fake) events would grow the database
+`umami` on the volume that the whole site's database shares. `host-check.sh` reads
+`pg_database_size('umami')` every 5 minutes: from `UMAMI_DB_WARN_GB` (default 5) a Telegram message;
+from `UMAMI_DB_STOP_GB` (default 10) it also runs `docker compose --profile analytics stop umami` and
+says so (the site and the API keep running, the tracker loses events). Both values are read from the
+environment of the timer or from `.env`. Umami stays stopped: `update.sh` would start it again and
+the guard stops it again within 5 minutes while the database is still above the limit. To recover:
+find the cause (`docker compose logs caddy | grep _s/api/send`, nftables counters), delete data with
+the owner's "ok" (run `umami-retention.sh` with a smaller `UMAMI_RETENTION_DAYS` in `.env`, then
+`docker compose exec db psql -U umami -d umami -c 'VACUUM FULL'` to give the space back to the disk),
+then `docker compose --profile analytics start umami`. Test: `UMAMI_DB_WARN_GB=0 host-check.sh` sends
+the warning (with `UMAMI_DB_STOP_GB=0` as well it stops Umami: start it again afterwards). Per-client
+limits on the collection path are the nftables connection limits of "Edge limits"; there is no
+request-rate limit at Caddy for this path (Caddy has no rate-limit module here).
+
+**Backups.** Each weekly `backup.sh` also writes `umami-<stamp>.dump` and `.sha256` (same checks and
+rotation, 4 kept; a failure is a Telegram warning and does not fail the `mars` backup);
+`pull-backup.ps1` downloads the newest one too. `restore.sh` restores only `mars`. Restore of Umami
+(separate, tested on the stand), after a "ok" from the owner:
+
+```
+cd /srv/mars
+docker compose --profile analytics stop umami
+docker compose exec -T db psql -U mars -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE umami WITH (FORCE)' -c 'CREATE DATABASE umami OWNER umami'
+# As the role umami, not as the superuser: the dump holds a trigger function and nothing in it may
+# run with superuser rights. --no-owner: everything belongs to the connecting role.
+docker compose exec -T db pg_restore -U umami --no-owner -d umami --exit-on-error /backups/umami-<stamp>.dump
+docker compose exec -T db psql -U mars -d postgres \
+  -c 'REVOKE ALL ON DATABASE umami FROM PUBLIC' -c 'GRANT CONNECT ON DATABASE umami TO umami'
+docker compose --profile analytics start umami
+```
+
+(A pull-restored dump from the owner's computer: copy it to `/srv/mars/backups/` first.) Losing the
+Umami database loses statistics only; an empty database is migrated again by the container.
+
+**Updating Umami** (a new digest in `UMAMI_IMAGE`, see "Pin images"). The country-only trigger depends
+on two columns of the table `session`. Before the new version first starts, nothing needs checking
+(the old trigger is still there); AFTER it has migrated, and before collection is trusted again:
+`docker compose exec -T db psql -U umami -d umami -c '\d session'` must still list `region` and
+`city`. If a column is gone or renamed, the old trigger already breaks every insert (collection
+stops, the log of `umami` shows errors): drop it (`DROP TRIGGER mars_session_country_only ON
+session`), read the migration notes of the new version, adapt `umami-harden.sql`, and re-run
+`update.sh --skip-pull`. `umami-harden.sql` itself FAILS with a clear message (and `update.sh` stops)
+when the columns are missing, instead of creating a trigger that would break collection without a
+visible error. If the new version adds more fields that carry location (check the same `\d session`
+and `\d website_event` output), extend the trigger before the first visitor arrives.
+
+**Rollback.** Set `UMAMI_ENABLED=false` (or remove the line) in `.env` and run `update.sh --skip-pull`:
+the container is stopped and removed, `/_s/s.js` and `stats.solindex.net` answer 404, the image is
+rebuilt without the tag (so the pages do not even request the script), the site works as before. The
+database `umami` and its data are NOT deleted. Fastest without a release: `docker compose --profile
+analytics rm -sf umami` plus `UMAMI_ENABLED=false` and `docker compose up -d caddy` (Caddy reads the
+variable when it starts); the pages then request `/_s/s.js` once, get 404 and carry on. To remove the
+data (only with the owner's explicit "ok"): `docker compose exec db psql -U mars -d postgres -c 'DROP DATABASE umami' -c 'DROP ROLE umami'`.
+
+**Rotating `STATS_GATE_TOKEN`** (when a cookie may have leaked, or every few months; it logs the
+panel out, nothing else): `openssl rand -hex 32`, put the value into `.env`, then
+`cd /srv/mars && docker compose up -d caddy` (recreates Caddy: the environment is read at start, a
+`caddy reload` does not see it; a short restart of the site, a few seconds). Check: the old cookie value
+with a bearer header gives `401` with `WWW-Authenticate`; a new login in the browser works.
+
+**Basic-auth pre-filter** (stats host only). Caddy's `basic_auth` hashes every request that carries
+Basic credentials, and for an unknown user name it compares against a built-in cost-14 dummy hash
+(about 0.9 s of CPU, measured), so a few connections with random credentials would occupy all CPUs of
+Caddy and with them `solindex.net` and `api.`. In front of it the Caddyfile answers `401` with
+`WWW-Authenticate: Basic realm="restricted"` WITHOUT hashing to every request whose first
+`Authorization` header does not start with `Basic ` + base64(`<user>:`), cut at a whole number of
+3-byte groups (`STATS_BASIC_AUTH_PREFIX`, written by `update.sh`; with the 5, 8 or 11 character names
+that is the whole `<user>:`, so the match is exact). What still reaches the hash is a wrong password
+of the right user: cost 4, about a millisecond. A lower-case `basic` scheme gets the `401` too
+(browsers send `Basic`). Without the prefix (default `!`) every login is refused (fail closed). The
+bearer + gate cookie path is a handle in front of it and unaffected. Stand numbers (Caddy limited to
+2 CPUs, 4 keep-alive connections, 8 s): random unknown users, without the filter 6 requests/s at
+767 ms each and Caddy at 100% CPU, with it 3708 requests/s at a median of 1.0 ms; wrong password of
+the right user 1978 requests/s at 2.0 ms; no credentials 3608 requests/s at 1.1 ms.
+
+**Threat note: public surface added by this stage.** `stats.solindex.net` (a new name, DNS and
+certificate; the panel behind basic auth and Umami's login), `/_s/s.js` and `POST /_s/api/send` on
+`solindex.net` (public, unauthenticated by design: anybody can post fake events, hence the 8 KB body
+limit, the database size guard and the role limits), and the container `umami` on `127.0.0.1:3001`
+in the Docker network `mars_analytics` (shared only with `db`; it is an ordinary bridge, not
+`internal`, so that Docker publishes the port). Residual: that bridge has outbound access to the
+internet (telemetry and update checks are switched off in Umami, and the stand showed one connection,
+to the database, but a compromised Umami could open others). A `DOCKER-USER` egress rule for the
+bridge was considered and NOT added (extra moving part on the firewall of the host); the container
+is read-only, without capabilities and without access to the app, the secrets of the app or the `mars`
+database. Also see the pre-release check of Docker 28 above.
+
+**Rules of the Caddy blocks** (tested on the stand with the real Caddyfile): on `solindex.net` exactly
+`GET`/`HEAD /_s/s.js` and `POST /_s/api/send` (body up to 8 KB, `413` above) reach Umami; other methods
+on those two paths get `405`; every other path under `/_s/`, and every `/_s/` path on `api.solindex.net`
+or while Umami is off, is Caddy's own `404`. On `stats.solindex.net`: the page and the login call need the
+basic-auth password; panel API calls (`/api/*`, which carry Umami's bearer token) go to Umami, which
+checks the token itself, but ONLY together with the cookie `__Host-stats_gate`. Caddy sets that cookie
+(`Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200`, value `STATS_GATE_TOKEN`; the `__Host-`
+prefix makes the browser accept it only with `Secure`, `Path=/` and no `Domain`) on every answer
+that Umami gives to a request that passed basic auth, i.e. on the page load after the password prompt.
+So a forged `Authorization: Bearer x` header alone opens nothing: without the cookie the request is
+answered by basic auth (`401` with `WWW-Authenticate`), like any other. The cookie value is STATIC: the
+same for every login and every browser, and `Max-Age` only tells the browser when to drop it; whoever
+has seen the cookie once (a stolen device, a proxy that decrypts) can replay it with any bearer
+token until `STATS_GATE_TOKEN` changes (it opens nothing alone: Umami's own login and token are still
+needed, and the cookie is `HttpOnly`, `Secure`, `SameSite=Strict`). After 12 hours the browser drops
+the cookie: reload the page, it sends the password again. The Caddy expression accepts the token only
+when it is exactly 64 characters of `[0-9a-f]`; unset, short or anything else closes the bypass
+completely. Neither cookie goes on to Umami (`header_up -Cookie` on both proxies; Umami keeps its
+session in the browser's local storage, tested with Chromium). The login call is inside the gate (it also carries
+`Bearer undefined`); Umami's own login is the second lock. `/api/send`, `/api/batch`, `/s.js`,
+`/script.js` are `404` on the panel host, so events come only through the site host. After the
+password, these stay `404` too: `/api/share*`, `/api/config`, `/api/scripts/*`, `/api/heartbeat`
+(share links, telemetry and update endpoints are not wanted, the heartbeat is loopback only). `/api/*`
+accepts only `GET`, `POST`, `PUT`, `DELETE` (others `405`). Any path with a dot segment (`.`, `..`,
+also `%2e`, `%252e`) or a backslash (`\`, also the text `%5c` of a double-encoded one) is `400` on
+the panel host and under `/_s/`, before anything else is looked at.
+All `Access-Control-*` headers of Umami are stripped on every path. Caddy's own error answers
+(`401` of basic auth, `413`, `502`, ...) go through `handle_errors` on both sites: no `Server`
+header, HSTS and the security headers, and the `WWW-Authenticate` of a `401` is kept (tested).
+Access logs delete `Authorization`, `Cookie` and, in answers, `Set-Cookie` (the gate token never
+reaches a log). The panel is never framed: `X-Frame-Options: DENY` and a second
+`Content-Security-Policy: frame-ancestors 'none'` next to Umami's own.
+
 ## Laptop + Tailscale Funnel
 
 **Fallback, switched off.** This was the production setup until the move to the VPS (section

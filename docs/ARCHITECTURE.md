@@ -49,7 +49,7 @@ app/
   db/
     session.py         async engine, фабрика сессий, зависимость get_session
     models.py          ORM-модели SQLAlchemy 2.0
-  repositories/        rovers.py, photos.py, sync_runs.py, source_counts.py, locations.py (этап 11) — только SQL, без логики
+  repositories/        rovers.py, photos.py, sync_runs.py, source_counts.py, locations.py (этап 11), usage.py (этап 23) — только SQL, без логики
   sources/
     base.py            протокол SourceAdapter + dataclass PhotoRecord
     normalize.py       общие правила нормализации: "UNK"/null → None, числа-строки, время в UTC
@@ -65,16 +65,20 @@ app/
     backfill.py        загрузка истории пачками с возобновлением (через SyncService)
     reconcile.py       отчёт сверки
     admin.py           admin-ручки: запуск синхронизации, журнал запусков
+    usage.py           статистика API (этап 23): UsageCounter (буфер в памяти, соль суток), UsageService — сброс раз в USAGE_FLUSH_SECONDS, свёртка клиентов в 00:10 UTC, отчёт admin-ручки
     scheduler.py       APScheduler: периодический инкремент по всем марсоходам (+ положение, этап 11)
     location_sync.py   загрузка положения: раз в сутки, проверка файла, замена в транзакции (этап 11)
     locations.py       чтение положения: стоянки, маршрут, стоянка снимка (этап 11)
     legacy.py          логика чтения v1: фото, latest, манифест, группы камер, только полнокадровые
     v2.py              логика чтения v2: марсоходы, камеры со счётчиками, фото с фильтрами, latest, манифест
+  schemas/           pydantic-схемы ответов вне legacy/ и v2/: usage.py — ответ GET /api/v2/admin/usage (этап 23)
   api/
     legacy/            v1: rovers.py, photos.py, manifests.py, schemas.py — по LEGACY-API.md;
                        один роутер подключён дважды: /api/v1 и /mars-photos/api/v1
     v2/                rovers.py, photos.py (в т.ч. редирект /image), admin.py, schemas.py, params.py — по API.md
     caching.py         ASGI-middleware: ETag, 304, Cache-Control, HEAD для v1 и v2
+    middleware/usage.py  ASGI-middleware учёта запросов к API (этап 23): только /api/v1, /mars-photos/api/v1, /api/v2;
+                       шаблон маршрута (иначе `(unmatched)`), версия, класс ответа — в счётчик в памяти; снаружи лимита (видит 429)
                        сессия — зависимость get_session из db/session.py
 migrations/            Alembic
 tests/
@@ -120,6 +124,10 @@ docs/
   - `weather_dataset` — строка на марсоход: `parsed_at`/`changed_at`/`updated_at` (отпечаток кэша тела), `source_max_sol`, счётчики файлов, `last_error`, `imported_at`, `import_meta`.
   - Сол и час — по LMST; `coverage` — доля 10-минутных корзин с годной температурой воздуха из 144 на сол (6 на час). `ls` у обоих марсоходов вычисляется по алгоритму Mars24 от начала сола, а не берётся из метки (`label_ls` — только сверка).
   - Сол — одна транзакция (`weather_files` сола + `weather_daily` + `weather_hourly`); `weather parse` и `weather import` — под advisory-блокировкой `7_250_005` (занято → код 2).
+- **Статистика API (этап 23, миграция 0022, `docs/proposals/stage-23-analytics.md` § 6).** Без IP и `User-Agent`; `downgrade` удаляет три таблицы.
+  - `api_usage_daily` — PK `(day, api_version, route, status_class)`, `requests` bigint: `api_version` — `v1`/`v2`, `route` — шаблон маршрута (`/api/v2/rovers/{rover}/photos`) или `(unmatched)`, `status_class` — `2xx`/`3xx`/`4xx`/`429`/`5xx`. Сброс — `ON CONFLICT DO UPDATE SET requests = requests + excluded.requests`; запросы диапазона дней идут по префиксу PK. ≤ ≈ 600 строк в сутки, без удаления.
+  - `api_clients_seen` — PK `(day, client_hash)`, `client_hash` bytea (16 байт `blake2b(соль суток ‖ адрес)`, IPv6 — сеть `/64`). Соль — только в памяти процесса, меняется в 00:00 UTC. Живут сутки-двое: свёртка их удаляет.
+  - `api_clients_daily` — PK `day`, `clients` integer: число разных клиентов завершённого дня; повтор свёртки не уменьшает значение (`greatest`).
 - `sync_runs` — журнал: `id`, `rover_id`, `mode` (`incremental` / `backfill`), `from_sol`, `to_sol`, `status` (`running` / `success` / `partial` / `failed`), `started_at`, `finished_at`, `photos_upserted`, `failed_sols` (массив солов), `source_total` (итог диапазона по данным источника, если известен), `error`. Строки `running`, оставшиеся от убитого процесса, следующий запуск того же марсохода (под его блокировкой) помечает `failed` с ошибкой `abandoned`.
 
 ## Синхронизация
@@ -178,10 +186,14 @@ docs/
 | Загрузка сырья погоды (этап 17) | вне `app/`: `scripts/weather_download.py` и ночная задача Windows на ПК (00:00–05:00); приложение читает только локальный `WEATHER_RAW_DIR` | десятки ГБ сырья и редкое пополнение архива — не работа процесса API; в `app/` нет внешних запросов этапа |
 | Перенос погоды на VPS (этап 17) | вручную: `weather export` на ПК → `weather import` на VPS, без таймера | сырья на VPS нет; архив пополняется пакетами раз в 3–6 месяцев; выгрузка ≈ 3–4 МБ gzip; решение владельца 2026-11-23 |
 | Грунт Perseverance (17G) | включён, `quality: "estimate"`; выключатель `WEATHER_M20_GROUND_ENABLED` | метод A (ADR-7): яркостная температура из `DER_TIRS`, сверка со статьёй MEDA ≤ 1,5 К по суточной амплитуде (AC-49); контракт одобрен владельцем 2026-11-23 |
+| Статистика сайта (этап 23) | Umami на нашем VPS: отдельный контейнер в своей сети `mars_analytics` (общей только с `db`), своя база и роль `umami` в нашем Postgres; скрипт и сбор — с `solindex.net` по `/_s/`, панель — `stats.solindex.net` | без cookie на сайте и сторонних доменов, CSP не меняется; ADR-1–ADR-3 в `docs/proposals/stage-23-analytics.md` |
+| Панель Umami (этап 23) | два замка: basic auth Caddy, затем вход Umami; запросы панели к `/api/` (Umami шлёт свой `Bearer`, basic auth там не пройдёт) пропускаются только с gate-cookie, которую Caddy ставит после успешного basic auth (значение — `STATS_GATE_TOKEN`) | `deploy/vps/Caddyfile` (сайт `stats.solindex.net`), `deploy/README.md` § 12; выдуманный `Authorization` без cookie ничего не открывает |
+| Статистика API (этап 23) | счёт в приложении: прослойка → счётчик в памяти → `api_usage_daily`, клиенты — солёный хеш суток (`api_clients_seen` → `api_clients_daily`); `GET /api/v2/admin/usage`. Считается только трафик API (`/api/v1`, `/mars-photos/api/v1`, `/api/v2`); страницы, файлы, `/health` и прочее не считаются. Свёртка хешей (00:10 UTC, advisory-блокировка) берёт дни раньше «сегодня − 1»: вчерашние хеши ещё могут дописываться | Umami не видит API, журнал Caddy не даёт шаблонов маршрутов; ADR-5 |
+| События Umami (этап 23) | хранятся отдельные события без IP и полного User-Agent, 400 дней; город и регион обнуляются триггером | отступление от «только суточные агрегаты», принято владельцем 2026-12-13 (решение 8, В5) |
 | Тесты | pytest, pytest-asyncio, respx, отдельная тестовая БД | без сети, реальный Postgres вместо моков БД |
 | Пакеты и линтер | uv, ruff | быстро, один инструмент на зависимости и запуск |
 | БД локально | Postgres 16 в Docker Compose | одинаковое окружение, легко пересоздать |
 
 ## Настройки (переменные окружения)
 
-`DATABASE_URL`, `TEST_DATABASE_URL`, `SYNC_ENABLED`, `SYNC_INTERVAL_MINUTES`, `SYNC_OVERLAP_SOLS` (по умолчанию 7), `SYNC_CHUNK_SOLS` (по умолчанию 10), `BACKFILL_BATCH_SOLS` (100), `BACKFILL_LOCK_RETRY_SECONDS` (30), `BACKFILL_LOCK_MAX_WAIT_SECONDS` (600), `BACKFILL_MAX_FAILED_BATCHES` (3), `UPSTREAM_TIMEOUT_SECONDS`, `UPSTREAM_MAX_RPS`, `UPSTREAM_USER_AGENT`, `LOCATION_SYNC_ENABLED` (true), `LOCATION_BASE_URL`, `LOCATION_REFRESH_HOURS` (24), `LOCATION_MAX_BYTES` (16 МиБ), `LOCATION_MIN_KEEP_RATIO` (0,9), `LOCATION_STALE_DAYS` (3) — этап 11, `WEATHER_RAW_DIR`, `WEATHER_PARSE_WORKERS`, `WEATHER_FULL_HOURS` (18), `WEATHER_HUMIDITY_MAX` (200), `WEATHER_MIN_KEEP_RATIO` (0,9), `WEATHER_IMPORT_MAX_BYTES` (256 МиБ), `WEATHER_M20_GROUND_ENABLED` (true), `WEATHER_MEDA_BASE_URL`, `WEATHER_REMS_BASE_URL` — этап 17, `ADMIN_TOKEN` (не задан или пуст → admin-ручки отключены; иначе не короче 16 символов, иначе приложение не стартует), `CORS_ORIGINS`, `LOG_LEVEL`. Шаблон — `.env.example`, реальный `.env` в git не попадает.
+`DATABASE_URL`, `TEST_DATABASE_URL`, `SYNC_ENABLED`, `SYNC_INTERVAL_MINUTES`, `SYNC_OVERLAP_SOLS` (по умолчанию 7), `SYNC_CHUNK_SOLS` (по умолчанию 10), `BACKFILL_BATCH_SOLS` (100), `BACKFILL_LOCK_RETRY_SECONDS` (30), `BACKFILL_LOCK_MAX_WAIT_SECONDS` (600), `BACKFILL_MAX_FAILED_BATCHES` (3), `UPSTREAM_TIMEOUT_SECONDS`, `UPSTREAM_MAX_RPS`, `UPSTREAM_USER_AGENT`, `LOCATION_SYNC_ENABLED` (true), `LOCATION_BASE_URL`, `LOCATION_REFRESH_HOURS` (24), `LOCATION_MAX_BYTES` (16 МиБ), `LOCATION_MIN_KEEP_RATIO` (0,9), `LOCATION_STALE_DAYS` (3) — этап 11, `WEATHER_RAW_DIR`, `WEATHER_PARSE_WORKERS`, `WEATHER_FULL_HOURS` (18), `WEATHER_HUMIDITY_MAX` (200), `WEATHER_MIN_KEEP_RATIO` (0,9), `WEATHER_IMPORT_MAX_BYTES` (256 МиБ), `WEATHER_M20_GROUND_ENABLED` (true), `WEATHER_MEDA_BASE_URL`, `WEATHER_REMS_BASE_URL` — этап 17, `USAGE_STATS_ENABLED` (true), `USAGE_FLUSH_SECONDS` (60) — этап 23, `ADMIN_TOKEN` (не задан или пуст → admin-ручки отключены; иначе не короче 16 символов, иначе приложение не стартует), `CORS_ORIGINS`, `LOG_LEVEL`. Шаблон — `.env.example`, реальный `.env` в git не попадает.

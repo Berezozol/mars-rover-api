@@ -39,6 +39,9 @@ __all__ = [
     "ApiKey",
     "ApiKeyRequest",
     "ApiKeyUsageDaily",
+    "ApiClientsDaily",
+    "ApiClientsSeen",
+    "ApiUsageDaily",
     "Base",
     "Camera",
     "CameraSolCount",
@@ -513,6 +516,36 @@ class ApiKeyUsageDaily(Base):
     account_id: Mapped[int] = mapped_column(ForeignKey("api_accounts.id", ondelete="CASCADE"))
     requests: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     rejected: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+
+
+class ApiUsageDaily(Base):
+    """API requests per UTC day, API version, route template and status class (stage 23)."""
+
+    __tablename__ = "api_usage_daily"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    api_version: Mapped[str] = mapped_column(Text, primary_key=True)
+    route: Mapped[str] = mapped_column(Text, primary_key=True)
+    status_class: Mapped[str] = mapped_column(Text, primary_key=True)
+    requests: Mapped[int] = mapped_column(BigInteger)
+
+
+class ApiClientsSeen(Base):
+    """Salted hashes of the clients of the current day; deleted once the day is summed up."""
+
+    __tablename__ = "api_clients_seen"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    client_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+
+
+class ApiClientsDaily(Base):
+    """Number of different clients of a finished UTC day."""
+
+    __tablename__ = "api_clients_daily"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    clients: Mapped[int] = mapped_column(Integer)
 
 
 class RadFile(Base):

@@ -202,7 +202,11 @@ class Settings(BaseSettings):
     api_key_auth_window_minutes: int = Field(default=15, ge=1)
     # Usage counters are kept in memory and written to the database this often.
     api_key_usage_flush_seconds: int = Field(default=60, ge=1)
+    # Daily key usage rows older than this are deleted.
     api_key_usage_retention_days: int = Field(default=90, ge=1)
+    # Request statistics of the API (stage 23, part B): counted in memory, written this often.
+    usage_stats_enabled: bool = True
+    usage_flush_seconds: int = Field(default=60, ge=1)
     # Accounts with no key created or used for this long are deleted by the daily cleanup.
     api_account_inactive_days: int = Field(default=730, ge=30)
     # Failed admin token checks per IP before admin answers 429 for the rest of the window.

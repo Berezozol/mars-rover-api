@@ -288,6 +288,10 @@ export function Layout({ route, pathname, children }: Props) {
         <div class="container">
           Sol Index is an independent, unofficial project and is not affiliated with or endorsed by
           NASA or JPL. Image credit is shown next to every photo.
+          <p class="footer-privacy">
+            We count visits with our own Umami counter on our own server: no cookies, the counter
+            stores no IP addresses, Do Not Track is respected; the data is not shared with anyone.
+          </p>
           <div class="footer-groups">
             <nav
               class="footer-group"

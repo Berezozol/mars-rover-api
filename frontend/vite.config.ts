@@ -2,7 +2,8 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import preact from "@preact/preset-vite";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+import { umamiTag } from "./src/analyticsTag";
 import { routesJson } from "./src/routeTable";
 
 // Dev server proxies the API and the server-rendered pages to the backend: the local one by
@@ -49,9 +50,29 @@ const devTiles = (): Plugin => ({
 
 const https = backend.startsWith("https://");
 
-export default defineConfig({
+// Production build only, and only with VITE_UMAMI_WEBSITE_ID: adds the Umami tag to index.html.
+const umami = (id: string | undefined): Plugin => ({
+  name: "sol-index-umami",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (html) => {
+      const tag = umamiTag(id);
+      return tag ? html.replace("</head>", `    ${tag}\n  </head>`) : html;
+    },
+  },
+});
+
+export default defineConfig(({ mode }) => ({
   base: "/",
-  plugins: [preact(), routesFile(), devTiles()],
+  plugins: [
+    preact(),
+    routesFile(),
+    devTiles(),
+    umami(
+      process.env.VITE_UMAMI_WEBSITE_ID ?? loadEnv(mode, __dirname, "VITE_").VITE_UMAMI_WEBSITE_ID,
+    ),
+  ],
   server: {
     proxy: Object.fromEntries(
       ["/api", "/health", "/docs", "/openapi.json", "/developers"].map((p) => [
@@ -68,4 +89,4 @@ export default defineConfig({
     setupFiles: ["tests/setup.ts"],
     include: ["tests/**/*.test.{ts,tsx}"],
   },
-});
+}));

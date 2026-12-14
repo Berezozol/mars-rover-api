@@ -18,6 +18,13 @@ missing routes.json fails it (use that once the frontend with routes.json is pub
 frontend that stops emitting it is caught). Exit code 0 when every check passes, 1
 otherwise.
 
+Umami (deploy/README.md, section 12) is checked only on request, so that the smoke test stays green
+before the rollout: --umami on adds 8 requests (the tracker and the closed paths of the site hosts,
+the panel without a password, a forged gate cookie, a raw dot-segment path),
+--umami off checks that all of it is closed (404) after a rollback.
+Without the flag nothing about Umami is sent. The hosts are derived from the base URL (https only):
+solindex.net, api.solindex.net, stats.solindex.net.
+
 The path traversal check sends four deep `..` / `..%2f` probes raw (not normalised by the
 client). A body containing "root:" always fails it. The /assets/... probes must answer 404 in
 every state of the release (a missing asset is a 404 even on the old app); the probe outside
@@ -93,9 +100,15 @@ def _status(response: httpx.Response, *expected: int) -> None:
 
 class Smoke:
     def __init__(
-        self, base_url: str, timeout: float, local: bool = False, require_site_404: bool = False
+        self,
+        base_url: str,
+        timeout: float,
+        local: bool = False,
+        require_site_404: bool = False,
+        umami: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.umami = umami
         self.https = urlsplit(self.base_url).scheme == "https"
         # Public mode: the admin API must be closed from outside (404 from the proxy).
         self.public = self.https and not local
@@ -162,10 +175,10 @@ class Smoke:
                 table = None  # a server without the file answers 200 with index.html
         return isinstance(table, dict) and table.get("version") == 1 and bool(table.get("routes"))
 
-    def _raw_get(self, path: str) -> tuple[int, bytes]:
+    def _raw_get(self, path: str, base_url: str | None = None) -> tuple[int, bytes]:
         """GET with the path exactly as written (httpx would resolve `/assets/../..`)."""
         self.requests += 1
-        parts = urlsplit(self.base_url)
+        parts = urlsplit(base_url or self.base_url)
         cls = http.client.HTTPSConnection if self.https else http.client.HTTPConnection
         conn = cls(parts.hostname or "", parts.port, timeout=self.client.timeout.read)
         try:
@@ -382,6 +395,85 @@ class Smoke:
                 )
         return "/".join(seen)
 
+    # --- Umami (only with --umami) ------------------------------------------------------------
+
+    def _umami_hosts(self) -> tuple[str, str, str]:
+        """(site, api, stats) base URLs derived from the base URL host."""
+        host = urlsplit(self.base_url).hostname or ""
+        site = host.removeprefix("api.")
+        return f"https://{site}", f"https://api.{site}", f"https://stats.{site}"
+
+    def _abs(self, method: str, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+        self.requests += 1
+        return self.client.request(method, url, headers=headers)
+
+    def umami_script(self) -> str:
+        site, api, _ = self._umami_hosts()
+        r = self._abs("GET", f"{site}/_s/s.js")
+        if self.umami == "off":
+            _status(r, 404)
+        else:
+            _status(r, 200)
+            ctype = r.headers.get("content-type", "")
+            _expect("javascript" in ctype, f"/_s/s.js content-type {ctype!r}, expected JavaScript")
+            _expect("umami" in r.text.lower(), "/_s/s.js is not the tracker script")
+        other = self._abs("GET", f"{api}/_s/s.js")
+        _status(other, 404)
+        return "site host and API host"
+
+    def umami_send_closed_to_get(self) -> str:
+        site, _, _ = self._umami_hosts()
+        r = self._abs("GET", f"{site}/_s/api/send")
+        if self.umami == "off":
+            _status(r, 404)
+        else:
+            _status(r, 404, 405)
+        return f"HTTP {r.status_code}"
+
+    def umami_other_paths(self) -> str:
+        site, _, _ = self._umami_hosts()
+        r = self._abs("GET", f"{site}/_s/anything")
+        _status(r, 404)
+        return ""
+
+    def umami_panel_locked(self) -> str:
+        _, _, stats = self._umami_hosts()
+        r = self._abs("GET", f"{stats}/")
+        if self.umami == "off":
+            _status(r, 404)
+            return "404 (off)"
+        _status(r, 401)
+        _expect(
+            "www-authenticate" in r.headers, "401 without WWW-Authenticate (not from basic auth?)"
+        )
+        # A made-up bearer token without the gate cookie must not open the panel API.
+        b = self._abs("GET", f"{stats}/api/websites", headers={"Authorization": "Bearer x"})
+        _status(b, 401)
+        _expect("www-authenticate" in b.headers, "bearer bypass answered by Umami, not by Caddy")
+        # A bearer token with a forged gate cookie (old and new name, made-up value) is no better.
+        forged = "a" * 64
+        f = self._abs(
+            "GET",
+            f"{stats}/api/websites",
+            headers={
+                "Authorization": "Bearer x",
+                "Cookie": f"stats_gate={forged}; __Host-stats_gate={forged}",
+            },
+        )
+        _status(f, 401)
+        _expect("www-authenticate" in f.headers, "a forged gate cookie got past Caddy's lock")
+        return "401 with and without a bearer header, also with a forged gate cookie"
+
+    def umami_dot_segments(self) -> str:
+        # Sent raw: httpx (like a browser) would resolve the dots before they leave the client.
+        site, _, _ = self._umami_hosts()
+        status, _ = self._raw_get("/_s/./s.js", base_url=site)
+        _expect(
+            status in (400, 404) if self.umami == "off" else status == 400,
+            f"/_s/./s.js: HTTP {status}, want 400",
+        )
+        return f"HTTP {status}"
+
     def v1_unknown_rover(self) -> str:
         r = self.get(V1_UNKNOWN_ROVER)
         _status(r, 400)
@@ -408,14 +500,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="fail the site 404 check when /routes.json is not published (instead of skipping it)",
     )
+    parser.add_argument(
+        "--umami",
+        choices=("on", "off"),
+        help="also check Umami: 'on' = enabled (tracker served, panel locked), 'off' = all closed "
+        "(404); https only; without the flag nothing about Umami is checked",
+    )
     parser.add_argument("--timeout", type=float, default=30.0, help="seconds per request")
     args = parser.parse_args(argv)
 
     if urlsplit(args.base_url).scheme not in ("http", "https"):
         parser.error("base_url must start with http:// or https://")
 
+    if args.umami and urlsplit(args.base_url).scheme != "https":
+        parser.error("--umami needs an https base_url (the hosts are derived from its name)")
+
     smoke = Smoke(
-        args.base_url, args.timeout, local=args.local, require_site_404=args.require_site_404
+        args.base_url,
+        args.timeout,
+        local=args.local,
+        require_site_404=args.require_site_404,
+        umami=args.umami,
     )
     print(f"Smoke test of {smoke.base_url}")
     redirect_name = "v1 trailing slash -> 307" + (" to https" if smoke.https else "")
@@ -445,6 +550,17 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.with_mer_image:
         checks.append(("v2 opportunity full image -> 200 jpeg", smoke.v2_mer_image))
+    if args.umami:
+        state = "enabled" if args.umami == "on" else "disabled (404)"
+        checks += [
+            (f"Umami {state}: /_s/s.js on the site host, 404 on the API host", smoke.umami_script),
+            ("Umami: GET /_s/api/send -> 404/405", smoke.umami_send_closed_to_get),
+            ("Umami: /_s/anything -> 404", smoke.umami_other_paths),
+            ("Umami: stats host without a password", smoke.umami_panel_locked),
+            ("Umami: raw /_s/./s.js is refused", smoke.umami_dot_segments),
+        ]
+    else:
+        print("Umami checks skipped (--umami not given)")
     with smoke.client:
         for name, check in checks:
             smoke.run(name, check)

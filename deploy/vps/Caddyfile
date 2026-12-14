@@ -6,6 +6,8 @@
 # DNS (Contabo, since 2026-11-23): explicit A/AAAA for solindex.net, api and www to this
 # server (no wildcard), CAA letsencrypt.org. Caddy answers (and issues certificates) only for
 # the names below; a new subdomain needs its own DNS record and a site block here.
+# stats.solindex.net (Umami panel) is the fourth name: its A/AAAA records come before the first
+# reload that carries the block (deploy/README.md, "12. Umami").
 {
 	# The admin API stays on its default localhost:2019 (host network, not reachable from
 	# outside; ufw/Contabo block it): `caddy reload` in update.sh needs it.
@@ -25,6 +27,7 @@
 				request>headers>Authorization delete
 				request>headers>Cookie delete
 				request>headers>Referer delete
+				resp_headers>Set-Cookie delete
 			}
 		}
 	}
@@ -101,6 +104,7 @@
 				request>headers>Authorization delete
 				request>headers>Cookie delete
 				request>headers>Referer delete
+				resp_headers>Set-Cookie delete
 			}
 		}
 	}
@@ -119,6 +123,29 @@
 (web_csp) {
 	header {args[0]} ?Content-Security-Policy "frame-ancestors 'none'"
 		header {args[0]} ?Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+}
+
+# Answers that Caddy produces itself when a handler fails (basic-auth 401, 413 of the body limit,
+# 502 of a down upstream) skip the site-level `header` rules, so they would carry `Server: Caddy`
+# and no HSTS. handle_errors of the Umami panel and of solindex.net import this. WWW-Authenticate
+# of a 401 is set by basic_auth before the error and stays (checked on the stand).
+(error_headers) {
+	header -Server
+	header -Via
+	header Strict-Transport-Security "max-age=31536000"
+	header X-Content-Type-Options nosniff
+}
+
+# Panel paths of Umami that are never needed here and stay closed even for a logged-in user: share
+# links (public pages, the owner does not enable them), the config and scripts endpoints
+# (telemetry/updates, switched off) and the heartbeat (loopback only). Case-insensitive, tolerant
+# of repeated slashes. Imported into both handles of the panel; in the basic-auth one it comes after
+# basic_auth, so anybody who is not logged in gets the 401 first.
+(stats_blocked) {
+	@stats_blocked path_regexp stats_blocked (?i)^/+api/+(?:share|config|scripts|heartbeat)
+	handle @stats_blocked {
+		respond "Not Found" 404
+	}
 }
 
 # The app on the loopback port. One definition for every place that proxies to it.
@@ -156,6 +183,32 @@
 	}
 }
 
+# Umami on the loopback port (compose.yml, profile analytics). Options shared by the three
+# places that proxy to it. The address comes from X-Forwarded-For (Umami: CLIENT_IP_HEADER),
+# set to the real peer, never to a client-supplied chain. No keep-alive to Umami: Node closes
+# idle connections after 5 s, and a reused one would give an occasional 502.
+(umami_opts) {
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto {scheme}
+	header_up -X-Real-IP
+	header_down -Server
+	header_down -X-Powered-By
+	# Umami answers with `Access-Control-Allow-Origin: *` and friends. Every request is same-origin
+	# (the tracker posts to /_s/ of the site, the panel talks to its own host), so none of them may
+	# reach a browser: they would let any other site read the answers.
+	header_down -Access-Control-Allow-Origin
+	header_down -Access-Control-Allow-Headers
+	header_down -Access-Control-Allow-Methods
+	header_down -Access-Control-Allow-Credentials
+	header_down -Access-Control-Expose-Headers
+	header_down -Access-Control-Max-Age
+	transport http {
+		dial_timeout 3s
+		keepalive off
+		response_header_timeout 15s
+	}
+}
+
 # Sol Index (static files from Caddy, see @static) and the API: one upstream for both hosts.
 solindex.net, api.solindex.net {
 	import h1_only
@@ -188,6 +241,85 @@ solindex.net, api.solindex.net {
 	}
 	handle @site_docs {
 		redir https://api.solindex.net{uri} 302
+	}
+
+	# Umami collection, only on the site host and only while UMAMI_ENABLED=true (compose.yml passes
+	# it to this container; unset means false). Same origin as the pages, so the CSP needs no change.
+	# Exactly two things pass: GET/HEAD /_s/s.js (the tracker, Umami's TRACKER_SCRIPT_NAME s.js)
+	# and POST /_s/api/send (the tracker posts to <data-host-url>/api/send); every other path under
+	# /_s/ is Caddy's own 404, also on api.solindex.net and while Umami is off. These handles come
+	# before @static, which would otherwise answer any path with the page. The CORS and CSP headers
+	# of Umami are not passed on: both requests are same-origin. No Set-Cookie exists upstream
+	# (stand test: Umami keeps its session in the body, no cookie).
+	# Dot segments (`.` and `..`, also written %2e; Go has decoded %2e in `uri.path`; a double-encoded
+	# %252e arrives as the literal text %2e and is rejected too) and backslashes (a backslash, or a
+	# double-encoded %255c that arrives as the text %5c, which some servers read as a slash) in a path that is, or by Caddy's
+	# reckoning becomes, /_s/...: 400, before anything is proxied. Caddy's `path` and `path_regexp`
+	# matchers CLEAN the path first (stand test: /_s/./s.js matched like /_s/s.js and Umami
+	# answered it), so they cannot see dot segments; the CEL expression reads the uncleaned path.
+	# Two matchers: the path as written starts with /_s (also /_s/../x, which cleans to /x), or the
+	# cleaned path is under /_s (/x/../_s/s.js).
+	@umami_dots_raw expression `{http.request.uri.path}.startsWith("/_s") && {http.request.uri.path}.matches("(?i)(^|/)(\\.|%2e){1,2}(/|$)|\\\\|%5c")`
+	handle @umami_dots_raw {
+		respond "Bad Request" 400
+	}
+	@umami_dots {
+		path /_s /_s/*
+		expression `{http.request.uri.path}.matches("(?i)(^|/)(\\.|%2e){1,2}(/|$)|\\\\|%5c")`
+	}
+	handle @umami_dots {
+		respond "Bad Request" 400
+	}
+
+	@umami_script {
+		host solindex.net
+		path /_s/s.js
+		expression `"{$UMAMI_ENABLED:false}" == "true"`
+	}
+	handle @umami_script {
+		@script_ok method GET HEAD
+		handle @script_ok {
+			uri strip_prefix /_s
+			encode zstd gzip
+			reverse_proxy 127.0.0.1:3001 {
+				import umami_opts
+				header_down Cache-Control "public, max-age=3600"
+				header_down -Content-Security-Policy
+			}
+		}
+		handle {
+			header Allow "GET, HEAD"
+			respond "Method Not Allowed" 405
+		}
+	}
+
+	@umami_send {
+		host solindex.net
+		path /_s/api/send
+		expression `"{$UMAMI_ENABLED:false}" == "true"`
+	}
+	handle @umami_send {
+		@send_ok method POST
+		handle @send_ok {
+			# A page view is a few hundred bytes of JSON; 8 KB is far above it (413 above).
+			request_body {
+				max_size 8KB
+			}
+			uri strip_prefix /_s
+			reverse_proxy 127.0.0.1:3001 {
+				import umami_opts
+				header_down -Content-Security-Policy
+			}
+		}
+		handle {
+			header Allow "POST"
+			respond "Method Not Allowed" 405
+		}
+	}
+
+	@umami_rest path /_s /_s/*
+	handle @umami_rest {
+		respond "Not Found" 404
 	}
 
 	# Basemap tiles under the route map (docs/proposals/route-map-basemap.md, 6.4): static files
@@ -418,7 +550,139 @@ solindex.net, api.solindex.net {
 				status 503
 			}
 		}
+		# Every other error (413 of the body limit, 502 of the app on an API path, ...): same
+		# status, a short text, without `Server` and with HSTS.
+		handle {
+			import error_headers
+			respond "{err.status_code} {err.status_text}" {err.status_code}
+		}
 	}
+}
+
+# Umami panel (deploy/README.md, "12. Umami"). Two locks: Caddy basic auth (the first), then the
+# login of Umami itself. Off (UMAMI_ENABLED unset or false): 404 for everything.
+# Umami's own pages and API calls send "Authorization: Bearer <token>" (even the login call, as
+# "Bearer undefined": stand test with Chromium), which replaces the browser's basic-auth header, so
+# basic auth cannot sit in front of the panel's API calls. The bypass: a request to /api/ that
+# carries a Bearer token goes straight to Umami (which checks the token itself, and its own login
+# is the second lock) but ONLY together with the cookie `__Host-stats_gate`. Caddy sets that cookie on
+# every answer that Umami gives after a successful basic-auth request (the page load); its value
+# is STATS_GATE_TOKEN (.env, 32 random bytes as hex, only the caddy container sees it). Without it
+# a made-up `Authorization: Bearer x` header opens nothing: the request needs the basic-auth
+# password like every other, and so does every page load.
+# Collection (/api/send, /api/batch) and the tracker are closed on this host (404): events come
+# only through solindex.net/_s/.
+stats.solindex.net {
+	import h1_only
+
+	@umami_off not expression `"{$UMAMI_ENABLED:false}" == "true"`
+	handle @umami_off {
+		respond "Not Found" 404
+	}
+
+	# Dot segments (`.` and `..`, also written %2e) and backslashes (`\`, also the text %5c) in the
+	# path: 400, nothing is proxied. Must be a
+	# CEL expression on the uncleaned path: Caddy's `path` and `path_regexp` matchers clean the path
+	# before they match (stand test), so the rules below would see `/api/./me` as `/api/me` while
+	# Umami receives the dots.
+	@stats_dots expression `{http.request.uri.path}.matches("(?i)(^|/)(\\.|%2e){1,2}(/|$)|\\\\|%5c")`
+	handle @stats_dots {
+		respond "Bad Request" 400
+	}
+
+	@no_collect path_regexp collect (?i)^/+(?:api/+(?:send|batch)|s\.js|script\.js|_s)(?:/|$)
+	handle @no_collect {
+		respond "Not Found" 404
+	}
+
+	# The panel's API uses GET, POST, PUT and DELETE only.
+	@api_method {
+		path_regexp apipath (?i)^/+api(?:/|$)
+		not method GET POST PUT DELETE
+	}
+	handle @api_method {
+		header Allow "GET, POST, PUT, DELETE"
+		respond "Method Not Allowed" 405
+	}
+
+	# The gate: bearer token AND the cookie of a completed basic-auth request. The `expression` keeps
+	# the bypass closed when the token is unset or short (compose.yml passes `unset`, 5 characters).
+	# The token must be exactly 64 lower-case hex characters (CEL: size and matches; a `{64}` would be
+	# read as a Caddy placeholder). `__Host-` makes the browser take the cookie only with Secure,
+	# Path=/ and no Domain. The value is STATIC (the same for every login): Max-Age limits only the
+	# browser, whoever has seen the cookie can replay it until the token is rotated (README).
+	@bearer_api {
+		header Authorization Bearer*
+		header_regexp gate Cookie (?:^|;\s*)__Host-stats_gate={$STATS_GATE_TOKEN:x}(?:;|$)
+		expression `size("{$STATS_GATE_TOKEN:x}") == 64 && "{$STATS_GATE_TOKEN:x}".matches("^[0-9a-f]+$")`
+		path_regexp bearer (?i)^/api/
+	}
+	handle @bearer_api {
+		import stats_blocked
+		reverse_proxy 127.0.0.1:3001 {
+			import umami_opts
+			# Umami keeps its session in localStorage, not in a cookie: the gate cookie stays here.
+			header_up -Cookie
+			header_down +Content-Security-Policy "frame-ancestors 'none'"
+		}
+	}
+
+	# Pre-filter of basic auth: 401 WITHOUT a hash for every request whose Authorization header does
+	# not start with base64("<user>:") (the stable 3-byte groups of it; STATS_BASIC_AUTH_PREFIX, made
+	# by lib.sh from STATS_BASIC_AUTH_USER). Caddy compares an unknown user name with a dummy
+	# cost-14 hash (about 0.9 s of CPU per request, measured on the stand), so a few connections with
+	# random credentials would take all CPUs of Caddy, and with them solindex.net and api. too. The
+	# header placeholder joins repeated headers with a comma: startsWith looks at the first one,
+	# the one basic_auth reads. The default prefix `!` matches nothing (fail closed). No header at
+	# all gets the 401 too (that is the browser's first request). The size check keeps it closed
+	# when the prefix is empty or too short (an empty one would turn this into startsWith("Basic ")
+	# and let every random credential reach the dummy hash; the shortest real prefix is 8 characters).
+	@stats_no_prefix not expression `size("{$STATS_BASIC_AUTH_PREFIX:!}") >= 8 && {http.request.header.Authorization}.startsWith("Basic {$STATS_BASIC_AUTH_PREFIX:!}")`
+	handle @stats_no_prefix {
+		header WWW-Authenticate `Basic realm="restricted"`
+		respond "Unauthorized" 401
+	}
+
+	handle {
+		basic_auth {
+			{$STATS_BASIC_AUTH_USER:stats} {$STATS_BASIC_AUTH_HASH:AAAA}
+		}
+		import stats_blocked
+		reverse_proxy 127.0.0.1:3001 {
+			import umami_opts
+			# The browser's cookies (the gate cookie) are not Umami's business.
+			header_up -Cookie
+			# Umami does not need the Basic credentials (Caddy has checked them): not passed on.
+			# (The Bearer path above keeps its Authorization: Umami reads it there.)
+			header_up -Authorization
+			# Umami's own policy says `frame-ancestors 'self'`; a second policy is enforced together
+			# with it (the strictest wins): the panel is never framed (spec, section 7).
+			header_down +Content-Security-Policy "frame-ancestors 'none'"
+			# Only answers of Umami to an authenticated request get the cookie (a 401 of basic_auth
+			# never reaches this). 12 hours; the access log deletes Set-Cookie.
+			header_down +Set-Cookie "__Host-stats_gate={$STATS_GATE_TOKEN:x}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200"
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+		-Via
+	}
+	header ?X-Content-Type-Options nosniff
+	header ?Content-Security-Policy "frame-ancestors 'none'"
+
+	handle_errors {
+		import error_headers
+		header X-Frame-Options "DENY"
+		header Referrer-Policy "no-referrer"
+		header Content-Security-Policy "frame-ancestors 'none'"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+
+	import access_log
 }
 
 www.solindex.net {

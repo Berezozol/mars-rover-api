@@ -8,6 +8,7 @@ the limit gets 429 without its token being compared (docs/API.md, "Ограни�
 """
 
 import secrets
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response, Security
@@ -42,10 +43,12 @@ from app.core.config import Settings
 from app.core.errors import RateLimited, UnauthorizedError
 from app.core.ratelimit import RateLimiter
 from app.db.session import get_session
+from app.schemas.usage import UsageResponse, usage_out
 from app.services import admin
 from app.services.admin import SyncRequest
 from app.services.api_keys import ApiKeyService
 from app.services.key_mail import KeyMailOutbox
+from app.services.usage import UsageService
 
 ADMIN_TOKEN_HEADER = "X-Admin-Token"
 
@@ -157,6 +160,21 @@ async def list_runs(
 ) -> RunsResponse:
     """Sync runs, newest first."""
     return runs_out(await admin.list_runs(session, rover, pagination))
+
+
+@router.get("/usage", response_model=UsageResponse, responses=_ERRORS, response_model_by_alias=True)
+async def usage(
+    request: Request,
+    session: Session,
+    start: Annotated[
+        date | None, Query(alias="from", description="First day (UTC), default today - 29.")
+    ] = None,
+    end: Annotated[date | None, Query(alias="to", description="Last day (UTC).")] = None,
+    group: Annotated[Literal["day", "route"], Query()] = "day",
+) -> UsageResponse:
+    """Requests per day (and per route with ``group=route``); today is incomplete."""
+    service: UsageService = request.app.state.usage_service
+    return usage_out(await service.report(session, start, end, group))
 
 
 # Accounts and API keys (stage 20): mounted by create_app only with API_KEYS_ENABLED.

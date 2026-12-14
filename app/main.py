@@ -20,6 +20,7 @@ from app.api.home import root_router as root_home_router
 from app.api.home import router as home_router
 from app.api.legacy import router as legacy_router
 from app.api.llms import router as llms_router
+from app.api.middleware.usage import UsageMiddleware
 from app.api.nocors import NoCorsMiddleware
 from app.api.ratelimit import RateLimitMiddleware, ResponseSizeMiddleware
 from app.api.v2 import router as v2_router
@@ -50,8 +51,9 @@ from app.services.location_sync import LocationSyncService
 from app.services.mail import SmtpMailer
 from app.services.mer_images import MerImageService
 from app.services.sample_sync import SampleSyncService
-from app.services.scheduler import AlertScheduler, ApiKeyScheduler, SyncScheduler
+from app.services.scheduler import AlertScheduler, ApiKeyScheduler, SyncScheduler, UsageScheduler
 from app.services.sync import SyncService
+from app.services.usage import UsageCounter, UsageService
 from app.sources.base import SourceAdapter
 from app.sources.http import UpstreamClient
 from app.sources.registry import build_adapter
@@ -86,6 +88,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     - ``alert_monitor``: ``AlertMonitor`` when Telegram alerts are configured, else None.
     - ``mer_image_service``: ``MerImageService`` of the Spirit/Opportunity full frames (a stub
       with ``async get_full_jpeg(photo) -> bytes`` also works; ``aclose()`` is optional).
+    - ``usage_counter`` (``UsageCounter``, ``clock``, ``dropped``, ``pending``; only with
+      USAGE_STATS_ENABLED, else None) and ``usage_service`` (``UsageService``: ``await flush()``,
+      ``await rollup()``, ``clock``; always present): request statistics of stage 23.
     - ``health_sync_cache``: ``FreshnessCache`` of /health/sync (``ttl``, ``clock``, ``clear()``).
     """
     settings = settings or get_settings()
@@ -123,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _start_scheduler(app, settings)
             _start_alerts(app, settings)
             _start_api_key_jobs(app, settings)
+            _start_usage_jobs(app, settings)
             yield
         finally:
             try:
@@ -135,7 +141,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         try:
                             await _stop_sync(app)
                         finally:
-                            await _stop_api_key_jobs(app)
+                            try:
+                                await _stop_api_key_jobs(app)
+                            finally:
+                                await _stop_usage_jobs(app)
             finally:
                 try:
                     await engine.dispose()
@@ -176,6 +185,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.health_sync_cache = FreshnessCache(settings.health_sync_cache_seconds)
     if settings.admin_enabled:
         app.state.admin_auth_limiter = admin_auth_limiter(settings)
+    # Stage 23: request statistics (counters in memory, written by the usage scheduler).
+    app.state.usage_counter = UsageCounter() if settings.usage_stats_enabled else None
+    app.state.usage_service = UsageService(
+        app.state.worker_session_factory, app.state.usage_counter
+    )
+    app.state.usage_scheduler = None
     # Stage 20 (API_KEYS_ENABLED): key lookup, usage counters and the account service.
     app.state.api_key_resolver = None
     app.state.api_key_usage = None
@@ -251,6 +266,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Outside GZip: v1 responses are charged by the bytes on the wire (after compression).
         app.add_middleware(ResponseSizeMiddleware)
     app.add_middleware(VaryAcceptEncodingMiddleware)
+    if settings.usage_stats_enabled:
+        # Outside the rate limiter (counts its 429) and the gzip layers.
+        app.add_middleware(UsageMiddleware)
     # Outermost: splits large bodies so a client that does not read keeps its request (and the
     # limiter slots) alive. Harmless without the limiter, so always on.
     app.add_middleware(BackpressureMiddleware)
@@ -351,6 +369,21 @@ def _start_api_key_jobs(app: FastAPI, settings: Settings) -> None:
     )
     app.state.api_key_scheduler = scheduler
     scheduler.start()
+
+
+def _start_usage_jobs(app: FastAPI, settings: Settings) -> None:
+    """Periodic write of the request statistics and the daily summing up of clients."""
+    if app.state.usage_counter is None:
+        return
+    app.state.usage_scheduler = UsageScheduler(app.state.usage_service, settings)
+    app.state.usage_scheduler.start()
+
+
+async def _stop_usage_jobs(app: FastAPI) -> None:
+    scheduler = app.state.usage_scheduler
+    if scheduler is not None:
+        app.state.usage_scheduler = None
+        await scheduler.shutdown()
 
 
 async def _stop_api_key_jobs(app: FastAPI) -> None:
