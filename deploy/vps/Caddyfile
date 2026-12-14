@@ -22,6 +22,10 @@
 			wrap json
 			fields {
 				request>uri regexp (?i)([?&]api(?:_|%5f)key=)[^&\s]* ${1}REDACTED
+				# Client address of the request: not stored in runtime/error entries (spec csp-tighten, AC-2).
+				request>remote_ip delete
+				request>client_ip delete
+				request>remote_port delete
 				request>headers>X-Admin-Token delete
 				request>headers>X-Api-Key delete
 				request>headers>Authorization delete
@@ -122,6 +126,11 @@
 # shell page of handle_errors, so that both carry the same policy.
 (web_csp) {
 	header {args[0]} ?Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.solindex.net https://*.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	# Candidate for the next enforcement step (docs/proposals/csp-tighten.md): the enforced policy
+	# with style-src 'self' (no 'unsafe-inline') and a fixed list of image hosts instead of
+	# *.nasa.gov. Report-Only: nothing is blocked, nothing collects reports (no report-uri); the
+	# browser console shows the would-be violations. Same matcher and `?` semantics as above.
+	header {args[0]} ?Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'sha256-ZzC2H/BN1bvuuJJ6AhjQ7lu6ZtEkPLXK5KXSQ5meKU8=' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https://api.solindex.net https://mars.nasa.gov https://mars.jpl.nasa.gov https://planetarydata.jpl.nasa.gov; font-src 'self' data:; connect-src 'self' blob: data: https://assets.science.nasa.gov https://www.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 }
 
 # Answers that Caddy produces itself when a handler fails (basic-auth 401, 413 of the body limit,
@@ -510,7 +519,8 @@ solindex.net, api.solindex.net {
 	#  - style 'unsafe-inline': model-viewer and /developers use inline styles;
 	#  - img: own files, our /image links on the API host (MER full size), data:/blob: for
 	#    the 3D viewer, NASA/JPL/PDS hosts (feeds give mars.nasa.gov, mars.jpl.nasa.gov,
-	#    pds-imaging.jpl.nasa.gov, planetarydata.jpl.nasa.gov; /image redirects there);
+	#    planetarydata.jpl.nasa.gov: prod DB, 2026-12-14; /image redirects there, and they must
+	#    stay within the img-src list of the Report-Only candidate before that is enforced);
 	#  - connect: the API on the same origin, the NASA glTF models, Google's decoder files.
 	@csp_web {
 		not path /api/* /mars-photos/* /health /health/* /openapi.json /llms.txt /tiles /tiles/* /docs /docs/* /redoc /redoc/*

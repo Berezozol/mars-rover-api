@@ -39,7 +39,16 @@ def main() -> int:
         if uv:
             run([uv, "run", "--frozen", "--no-sync", "--quiet", "ruff", "format", str(path)], root)
     elif path.suffix in PRETTIER_SUFFIXES and "frontend" in parts:
-        frontend = root / "frontend"
+        # The frontend folder that holds the file, not cwd/frontend: a session whose cwd is
+        # frontend/ itself would otherwise look for frontend/frontend and skip prettier.
+        # Only a frontend/ inside the file's git checkout: never run another folder's prettier.
+        parents = path.resolve().parents
+        checkout = next((p for p in parents if (p / ".git").exists()), None)
+        frontend = next(
+            (p for p in parents if p.name.lower() == "frontend" and checkout in p.parents), None
+        )
+        if frontend is None:
+            return 0
         npx = shutil.which("npx")
         if npx and (frontend / "node_modules").is_dir():
             run([npx, "--no-install", "prettier", "--write", str(path)], frontend)

@@ -440,7 +440,7 @@ state before the release.
    Check from outside: `curl -sI https://solindex.net/nope` `404`, `curl -sI
    https://solindex.net/rovers/curiosity/timeline` `200`, both with `Content-Type: text/html`,
    `Cache-Control: no-cache`, `ETag`, `Content-Encoding: gzip` when you send `Accept-Encoding: gzip`,
-   and HSTS, `X-Content-Type-Options`, `Referrer-Policy` and the full `Content-Security-Policy` (no `Report-Only`) on both; `curl -sI https://solindex.net/assets/<file from index.html>`
+   and HSTS, `X-Content-Type-Options`, `Referrer-Policy` and the full `Content-Security-Policy` and the candidate `Content-Security-Policy-Report-Only` on both; `curl -sI https://solindex.net/assets/<file from index.html>`
    `200` with `immutable`; `https://api.solindex.net/nope` the same as the site host (the API host
    serves the interface too); `curl -sI https://solindex.net/api/v2/admin/sync/runs` `404`;
    `python deploy/smoke.py --require-site-404 https://solindex.net` passes with the 404 check
@@ -675,8 +675,9 @@ machine has both.
 | Real client IP | `curl -4 -s https://api.solindex.net/health`, then on the server `docker compose logs --tail 5 app` | the access log shows your public address (not `172.28.0.1`, not `127.0.0.1`); same for `curl -6` and for the Caddy log field `request.remote_ip`. If it shows the gateway, the peer is not trusted: see "Decisions", `FORWARDED_ALLOW_IPS` |
 | Forged `X-Forwarded-For` | `curl -s -H 'X-Forwarded-For: 6.6.6.6' https://api.solindex.net/health`, then the logs | still your address, never `6.6.6.6` |
 | Rate limit | `for i in $(seq 1 70); do curl -s -o /dev/null -w '%{http_code}\n' https://api.solindex.net/api/v2/rovers; done \| sort \| uniq -c` | about 60 x `200`, then `429` (with `Retry-After`). Then check from a second address (mobile network) that it is NOT limited: a limit shared by all clients means the proxy address is counted |
-| HSTS and headers | `curl -sI https://api.solindex.net/health` and `curl -sI https://solindex.net/` | `strict-transport-security: max-age=31536000`, `x-content-type-options: nosniff`, `referrer-policy`; `/health` has `content-security-policy: default-src 'none'; frame-ancestors 'none'`; `/` has the single enforced full `content-security-policy` (row "Enforced CSP of the web interface"), no `content-security-policy-report-only`; no `Server`, no `Via` |
-| Enforced CSP of the web interface | `curl -sI https://solindex.net/` and `curl -sI https://api.solindex.net/rovers/curiosity` | one `content-security-policy` header with the full policy (`default-src 'self'; script-src 'self' 'sha256-...' 'wasm-unsafe-eval'; ...; frame-ancestors 'none'`) and no `content-security-policy-report-only`; `/api/*` still `default-src 'none'; frame-ancestors 'none'` |
+| HSTS and headers | `curl -sI https://api.solindex.net/health` and `curl -sI https://solindex.net/` | `strict-transport-security: max-age=31536000`, `x-content-type-options: nosniff`, `referrer-policy`; `/health` has `content-security-policy: default-src 'none'; frame-ancestors 'none'`; `/` has the enforced full `content-security-policy` and the candidate `content-security-policy-report-only` (row "Enforced CSP of the web interface"); no `Server`, no `Via` |
+| Enforced CSP of the web interface | `curl -sI https://solindex.net/` and `curl -sI https://api.solindex.net/rovers/curiosity` | one `content-security-policy` header with the full policy (`default-src 'self'; script-src 'self' 'sha256-...' 'wasm-unsafe-eval'; ...; frame-ancestors 'none'`) AND one `content-security-policy-report-only` header with the same policy except `style-src 'self'` and `img-src` listing `mars.nasa.gov`, `mars.jpl.nasa.gov`, `planetarydata.jpl.nasa.gov` (no `*.nasa.gov`); `/api/*` still `default-src 'none'; frame-ancestors 'none'` and without Report-Only |
+| No client address in Caddy runtime/error entries | `docker compose logs --since 10m caddy \| grep -E 'reverse_proxy\|http.log.error' \| grep -cE 'remote_ip\|client_ip\|remote_port'` (after a reload; older lines still carry them) | `0`. The access log (entries with `"msg":"handled request"`) is unchanged and still has `request.remote_ip` |
 | Unknown Host | `curl -sk --resolve evil.example:443:<VPS_IP> https://evil.example/ -o /dev/null -w '%{http_code}\n'`; `curl -sk https://<VPS_IP>/ -o /dev/null -w '%{http_code}\n'` (fails in the TLS handshake); `curl -s -H 'Host: evil.example' http://<VPS_IP>/ -o /dev/null -w '%{http_code}\n'`; `curl -sk --resolve solindex.net:443:<VPS_IP> -H 'Host: evil.example' https://solindex.net/ -o /dev/null -w '%{http_code}\n'` | `000` (connection closed, curl exit 52 or a handshake error), `000` (handshake error, curl exit 35), `000`, `421`; never `200` |
 | Real hosts still work | `curl -sI http://api.solindex.net/health` and `curl -sI http://solindex.net/`, then `curl -sI https://api.solindex.net/health` | `308` to `https://...`, then `200`; no new certificate is requested (`docker compose logs caddy \| grep -i obtain` shows nothing new) |
 | Docs only on the API host | `curl -sI https://solindex.net/docs`, `.../redoc`, `.../openapi.json`; then `curl -sI https://api.solindex.net/docs` | `302` with `location: https://api.solindex.net/...`; `200` with a `content-security-policy` that names `cdn.jsdelivr.net`. Open `https://api.solindex.net/docs` and `/redoc` in a browser: both render and "Try it out" works (a blank page means the policy blocks something: the console names it; `Caddyfile`, blocks `@csp_docs`/`@csp_redoc`) |
@@ -1129,6 +1130,16 @@ shows `Refused to ...`; nothing collects reports (no report endpoint). Every fro
 adds an external host (an image CDN, a font, an analytics script) must add it to the `web_csp`
 snippet of the `Caddyfile` first, or that resource stops loading. Both users of the policy (the
 `@csp_web` pages and the `@page_down` 503 shell) share the one snippet.
+
+Next to it the same snippet sends a `Content-Security-Policy-Report-Only` header: the candidate for the
+next enforcement step (`docs/proposals/csp-tighten.md`), the enforced policy with `style-src 'self'`
+(no `'unsafe-inline'`) and `img-src` with the hosts `api.solindex.net`, `mars.nasa.gov`,
+`mars.jpl.nasa.gov`, `planetarydata.jpl.nasa.gov` instead of `*.nasa.gov`. It blocks nothing and
+nothing collects reports: look at the browser console (`[Report Only] Refused to ...`) on every
+page, including the 3D viewer, before moving any of these changes into the enforced header. The
+host list and the policy text must be edited in both headers of the snippet together; `npm run
+check:csp` reads only the enforced header. Caddy's default logger no longer writes
+`request>remote_ip`, `client_ip` and `remote_port` (runtime and error entries); the access log keeps them.
 
 The inline theme snippet in `frontend/index.html` is allowed by its SHA-256. If its text changes
 (even whitespace) and the hash in the `Caddyfile` is not updated, the browser blocks the script

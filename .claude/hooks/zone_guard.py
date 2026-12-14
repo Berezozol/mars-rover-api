@@ -11,9 +11,10 @@ tells the agent to describe the needed change in its report instead.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 # Path prefixes (relative to the project root, forward slashes) each role may write to.
 ZONES: dict[str, tuple[str, ...]] = {
@@ -38,7 +39,12 @@ ZONES: dict[str, tuple[str, ...]] = {
     "general-purpose": (),
 }
 # Sub-agents (any role) may not touch these through Bash: hook scripts and settings.
-PROTECTED_IN_BASH = (".claude/hooks", ".claude/settings")
+PROTECTED_IN_BASH = (
+    ".claude/hooks",
+    ".claude/settings",
+    ".claude/agents",
+    ".claude/skills",
+)
 # Paths a role must not write even though a broader prefix of its zone covers them.
 EXCLUDED: dict[str, tuple[str, ...]] = {
     "frontend-dev": ("frontend/tests/", "frontend/e2e/"),
@@ -56,21 +62,45 @@ def checkout_root(path: str) -> str | None:
     return None
 
 
-def relative(path: str, root: str) -> str | None:
-    """Path relative to the project root with forward slashes, or None if outside it."""
+UNC = "<unc>"  # marker: a network or device path the hook cannot place; denied for zoned roles
+
+
+def _local(path: str) -> str | None:
+    """Forward-slash path without a device prefix (//?/ or //./); None for a network path."""
     normal = path.replace("\\", "/")
-    base = root.replace("\\", "/").rstrip("/") + "/"
-    if normal.lower().startswith(base.lower()):
-        normal = normal[len(base) :]
-    elif PurePosixPath(normal).is_absolute() or (len(normal) > 1 and normal[1] == ":"):
+    if normal.lower().startswith(("//?/unc/", "//./unc/")):
         return None
-    return normal.lstrip("./") if normal.startswith("./") else normal
+    if normal.startswith(("//?/", "//./")):
+        normal = normal[4:]
+    return None if normal.startswith("//") else normal
+
+
+def relative(path: str, root: str) -> str | None:
+    """Path relative to the project root, lower case with forward slashes.
+
+    None if outside the project; ``UNC`` for a network path. Relative paths are taken from
+    the root and ``..`` segments are resolved, so ``deploy/../.claude/x`` is ``.claude/x``.
+    """
+    normal, base = _local(path), _local(root)
+    if normal is None:
+        return UNC
+    if base is None:
+        return None
+    if not (normal.startswith("/") or (len(normal) > 1 and normal[1] == ":")):
+        normal = base.rstrip("/") + "/" + normal
+    # realpath may put the device prefix back: strip it again on both sides.
+    normal = (_local(os.path.realpath(normal)) or "").lower()
+    base = (_local(os.path.realpath(base)) or "").lower().rstrip("/") + "/"
+    if not normal.startswith(base):
+        return None
+    return normal[len(base) :]
 
 
 def allowed(role: str, rel: str) -> bool:
-    if any(rel == p or rel.startswith(p) for p in EXCLUDED.get(role, ())):
+    # Windows paths are case-insensitive: compare in lower case so FRONTEND/TESTS/ is excluded.
+    if any(rel == p.lower() or rel.startswith(p.lower()) for p in EXCLUDED.get(role, ())):
         return False
-    return any(rel == p or rel.startswith(p) for p in ZONES[role])
+    return any(rel == p.lower() or rel.startswith(p.lower()) for p in ZONES[role])
 
 
 def deny(reason: str) -> int:
@@ -110,7 +140,9 @@ def main() -> int:
         return 0
     if role not in ZONES or not path:
         return 0
-    rel = relative(str(Path(path).resolve()) if Path(path).is_absolute() else path, root)
+    rel = relative(path, root)
+    if rel == UNC:
+        return deny(f"{role}: network and device paths are not allowed; use a path in the project.")
     if rel is None:
         return 0  # outside the project (scratchpad, notes): not this hook's business
     if allowed(role, rel):
