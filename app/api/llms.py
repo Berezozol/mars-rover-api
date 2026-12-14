@@ -119,10 +119,36 @@ rovers: `404 not_found`. Keep the `credit` field when you show or redistribute t
 
 ## API keys (optional)
 
-- [Get a key]({origin}/keys): enter an email, open the one-time link from the email (valid 60 minutes), press the button; the key is shown once. Without the web interface: `POST /api/v2/keys/requests` with JSON `{{"email": "user@example.org"}}` answers `202` for any valid address. Key sign-up may be turned off on a server (`404`)
+- [Get a key]({origin}/keys): enter an email, open the one-time link from the email (valid 60 minutes), press the button; the key is shown once. Without the web interface, three calls: `GET /api/v2/keys/challenge` (a proof-of-work challenge, valid 10 minutes, for one request: `algorithm` is `sha256-leading-zero-bits`, `difficulty` is the number of leading zero bits); solve it (a decimal `nonce` such that SHA-256 of `challenge + ":" + nonce`, as ASCII bytes, starts with `difficulty` zero bits); then `POST /api/v2/keys/requests` with JSON `{{"email": "user@example.org", "pow": {{"challenge": "...", "nonce": "..."}}}}` answers `202` for any valid address. Limits: from one IP 3 per hour and 5 per 24 hours, from one network 10 per 24 hours (`429` with `Retry-After` over a limit); `400 invalid_challenge`: take a new challenge. Key sign-up may be turned off on a server (`404`). Example below
 - Send the key in the `X-Api-Key` header (preferred) or the `api_key` parameter; the header wins. Works on v1 and v2. Wrong key: `401 invalid_api_key`; revoked: `401 api_key_revoked`; blocked account: `403 account_blocked`; on v1 these are `403` with `{{"errors": ...}}`
 - `GET /api/v2/account` with the key: your keys, usage per day and limits. `POST /api/v2/account/keys` adds a key (at most 2 active), `DELETE /api/v2/account/keys/{{id}}` revokes one, `DELETE /api/v2/account` deletes the account and all its data
 - [Manage keys]({origin}/keys/manage) and [delete your data]({origin}/keys/delete) (no key needed: a link comes by email). We store the email, key hashes and request counts per day
+
+### Example: request a key in Python (standard library)
+
+```python
+import hashlib, itertools, json, urllib.request
+
+
+def solve(challenge: str, difficulty: int) -> str:
+    for n in itertools.count():
+        digest = hashlib.sha256(f"{{challenge}}:{{n}}".encode("ascii")).digest()
+        if int.from_bytes(digest, "big") >> (256 - difficulty) == 0:
+            return str(n)
+
+
+BASE = "{origin}"
+EMAIL = "user@example.org"
+
+with urllib.request.urlopen(BASE + "/api/v2/keys/challenge") as r:
+    c = json.load(r)
+nonce = solve(c["challenge"], c["difficulty"])
+body = json.dumps({{"email": EMAIL, "pow": {{"challenge": c["challenge"], "nonce": nonce}}}}).encode("utf-8")
+req = urllib.request.Request(BASE + "/api/v2/keys/requests", data=body,
+                             headers={{"Content-Type": "application/json"}})
+with urllib.request.urlopen(req) as r:
+    print(r.status, r.read().decode("utf-8"))  # 202 {{"status": "accepted", "mail_delayed": false}}
+```
 
 ## Docs
 

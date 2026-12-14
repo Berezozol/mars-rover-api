@@ -243,6 +243,16 @@ class InvalidToken(AppError):
         super().__init__("The link is invalid or has expired")
 
 
+class InvalidChallenge(AppError):
+    """400: the proof-of-work of a mail request is wrong, expired, spent or not solved."""
+
+    status_code = 400
+    code = "invalid_challenge"
+
+    def __init__(self) -> None:
+        super().__init__("The challenge is invalid, expired or already used; request a new one")
+
+
 class UnsupportedMediaType(AppError):
     status_code = 415
     code = "unsupported_media_type"

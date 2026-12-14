@@ -96,6 +96,24 @@ class RedactApiKey(logging.Filter):
         return True
 
 
+# Paths whose access-log lines carry no client address: with the time of a request and the
+# network it would tie an address to a mail request (stage 20, part B).
+# The same rule as the Caddy ``log_skip`` matcher: case-insensitive, repeated slashes allowed.
+_PRIVATE_PATH = re.compile(r"^/+api/+v2/+(?:keys(?:/|$)|account)", re.IGNORECASE)
+
+
+class HideClientOfKeyPaths(logging.Filter):
+    """Replaces the client address of uvicorn's access log with ``-`` for the key and account
+    endpoints (any method and status). ``args`` is ``(client, method, path, version, status)``."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args: Any = record.args
+        is_access = isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str)
+        if is_access and _PRIVATE_PATH.match(args[2].partition("?")[0]):
+            record.args = ("-", *args[1:])
+        return True
+
+
 def _add_once(target: logging.Logger | logging.Handler) -> None:
     if not any(isinstance(f, RedactApiKey) for f in target.filters):
         target.addFilter(RedactApiKey())
@@ -115,6 +133,9 @@ def configure_logging(level: str = "INFO") -> None:
         _add_once(uvicorn_logger)
         for handler in uvicorn_logger.handlers:
             _add_once(handler)
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, HideClientOfKeyPaths) for f in access.filters):
+        access.addFilter(HideClientOfKeyPaths())
     # Keep third-party noise down unless we are debugging.
     if level.upper() != "DEBUG":
         httpx_logger.setLevel(logging.WARNING)

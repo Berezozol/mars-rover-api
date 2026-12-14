@@ -69,6 +69,18 @@ export function waitText(seconds: number | null): string {
   return `about ${h} hour${h === 1 ? "" : "s"}`;
 }
 
+/** Local clock time (`14:05`, `14:05 tomorrow`) when a wait of `seconds` is over, or "" without a wait. */
+export function retryTimeText(seconds: number | null, now = Date.now()): string {
+  if (seconds === null || !Number.isFinite(seconds)) return "";
+  const at = new Date(now + Math.max(1, seconds) * 1000);
+  const time = at.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  return at.toDateString() === new Date(now).toDateString() ? time : `${time} tomorrow`;
+}
+
 /** `2026-12-01 10:00 UTC` from an ISO timestamp. */
 export function fmtUtc(iso: string | null): string | null {
   if (!iso) return null;

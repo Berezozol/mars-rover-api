@@ -2,7 +2,7 @@ import type { ComponentChildren, Ref } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { ApiError } from "../api/client";
 import { describeError } from "../api/errors";
-import { copyText, selectContents, waitText } from "../lib/keys";
+import { copyText, retryTimeText, selectContents, waitText } from "../lib/keys";
 import { Link } from "../router";
 
 function Details({ raw }: { raw: string | null }) {
@@ -63,7 +63,11 @@ export function KeyError({
   if (e?.status === 429) {
     kind = "alert-warn";
     title = "Too many requests from your network";
-    message = wait ? `Please try again in ${wait}.` : "Please try again later.";
+    const at = retryTimeText(e.retryAfter);
+    message = at ? `Try again after ${at}.` : "Please try again later.";
+  } else if (e?.code === "invalid_challenge") {
+    title = "Your request could not be checked";
+    message = "The check expired or did not match. Please try again.";
   } else if (e?.code === "mail_unavailable") {
     title =
       action === "deletion"
@@ -106,6 +110,41 @@ export function KeyError({
         <Details raw={v.raw} />
       </div>
     </div>
+  );
+}
+
+/**
+ * The status line under a mail form: empty, or what is going on while the request is prepared
+ * (proof-of-work) or sent. A slow device gets an explanation and a way back to the form.
+ */
+export function MailStatus({
+  step,
+  slow,
+  onCancel,
+}: {
+  step: "idle" | "preparing" | "sending";
+  slow: boolean;
+  onCancel: () => void;
+}) {
+  const text =
+    step === "sending"
+      ? "Sending…"
+      : step === "preparing"
+        ? slow
+          ? "Still working, this can take a little longer on slow devices"
+          : "Preparing your request…"
+        : "";
+  return (
+    <>
+      <p class="xsmall muted" role="status">
+        {text}
+      </p>
+      {step === "preparing" && slow && (
+        <button class="btn" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      )}
+    </>
   );
 }
 

@@ -2,9 +2,19 @@ import { cleanup } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { clearApiCache } from "../src/api/client";
 import { unmatched } from "./helpers";
+import { resetPowStub } from "./pow-stub";
+
+// Stage 20 (signup protection): jsdom has no Web Worker, so every screen gets a synchronous solver.
+// Only `solvePow` is replaced; `sha256` and the rest of src/lib/pow.ts stay real.
+vi.mock("../src/lib/pow", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { stubbedSolvePow } = await import("./pow-stub");
+  return { ...actual, solvePow: stubbedSolvePow };
+});
 
 beforeEach(() => {
   unmatched.length = 0;
+  resetPowStub();
   clearApiCache();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -15,6 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   expect(unmatched, "requests without a mock").toEqual([]);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

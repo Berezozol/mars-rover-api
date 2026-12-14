@@ -390,7 +390,7 @@ def test_ac22_the_documented_defaults() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.key_signup_enabled is False
-    assert settings.key_signup_per_ip_per_hour == 5
+    assert settings.key_signup_per_ip_per_hour == 3  # was 5 before the protection (ADR-3)
     assert settings.key_signup_per_email_per_day == 3
     assert settings.key_signup_global_per_day == 50
     assert settings.key_token_ttl_minutes == 60

@@ -2,6 +2,7 @@
 import type {
   AccountInfo,
   Camera,
+  ChallengeOut,
   Flight,
   ImageSize,
   IssuedKey,
@@ -13,6 +14,7 @@ import type {
   PhotoDetail,
   PhotoPage,
   PhotoQuery,
+  PowIn,
   RadiationResponse,
   RadiationSolDetail,
   Rover,
@@ -306,11 +308,19 @@ async function getAccount(apiKey: string, signal?: AbortSignal): Promise<Account
   }
 }
 
-/** API keys (stage 20B). `website` is the honeypot: sent only when something was typed into it. */
+function mailBody(email: string, pow: PowIn | null, website: string) {
+  return { email, ...(pow ? { pow } : {}), ...(website ? { website } : {}) };
+}
+
+/**
+ * API keys (stage 20B). `website` is the honeypot: sent only when something was typed into it.
+ * Mail requests carry a solved proof-of-work task (`pow`, from `challenge()`).
+ */
 export const keysApi = {
-  requestKey: (email: string, website = "") =>
+  challenge: (signal?: AbortSignal) => request<ChallengeOut>("/keys/challenge", undefined, signal),
+  requestKey: (email: string, pow: PowIn | null, website = "") =>
     send<MailAccepted>("POST", "/keys/requests", {
-      body: website ? { email, website } : { email },
+      body: mailBody(email, pow, website),
     }),
   confirmKey: (token: string, revokeExisting = false) =>
     send<IssuedKey>("POST", "/keys/confirm", {
@@ -321,9 +331,9 @@ export const keysApi = {
   revokeKey: (apiKey: string, id: number) =>
     send<void>("DELETE", `/account/keys/${id}`, { apiKey }),
   deleteAccount: (apiKey: string) => send<void>("DELETE", "/account", { apiKey }),
-  requestDeletion: (email: string, website = "") =>
+  requestDeletion: (email: string, pow: PowIn | null, website = "") =>
     send<MailAccepted>("POST", "/account/deletion-requests", {
-      body: website ? { email, website } : { email },
+      body: mailBody(email, pow, website),
     }),
   /** Whose data the link would delete (masked address); the token is not spent. */
   previewDeletion: (token: string) =>

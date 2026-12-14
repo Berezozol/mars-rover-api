@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
-import { DataNote, DelayedNote, Honeypot, KeyError } from "../components/KeyParts";
-import { useTitle } from "../lib/hooks";
+import { DataNote, DelayedNote, Honeypot, KeyError, MailStatus } from "../components/KeyParts";
+import { PowCancelled, sendWithPow, useTitle, usePow } from "../lib/hooks";
 import { Link } from "../router";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -10,6 +10,7 @@ const EMAIL_EMPTY = "Enter your email address.";
 
 type Phase =
   | { name: "form"; error?: unknown; fieldError?: string }
+  | { name: "preparing" }
   | { name: "sending" }
   | { name: "sent"; delayed: boolean; to: string }
   | { name: "closed" };
@@ -20,6 +21,9 @@ export function Keys() {
   const [email, setEmail] = useState("");
   const [trap, setTrap] = useState("");
   const [phase, setPhase] = useState<Phase>({ name: "form" });
+  const pow = usePow();
+  // Bumped by "Cancel": a request that is still waiting for its task then does nothing.
+  const run = useRef(0);
   const sentRef = useRef<HTMLDivElement>(null);
   const closedRef = useRef<HTMLHeadingElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -37,7 +41,10 @@ export function Keys() {
     }
     if (name === "sent") sentRef.current?.focus();
     else if (name === "closed") closedRef.current?.focus();
-    else if (name === "form" && fieldError) emailRef.current?.focus();
+    else if (name === "form" && (fieldError || refocus.current)) {
+      refocus.current = false;
+      emailRef.current?.focus();
+    }
   }, [name, fieldError]);
 
   // A failed request: the focus goes to the message (the button was disabled meanwhile).
@@ -45,19 +52,24 @@ export function Keys() {
     if (formError !== undefined) errRef.current?.focus();
   }, [formError]);
 
-  const submit = async (e: Event) => {
-    e.preventDefault();
-    if (phase.name === "sending") return;
+  const submit = async (e?: Event) => {
+    e?.preventDefault();
+    if (phase.name === "sending" || phase.name === "preparing") return;
     const value = email.trim();
     if (!EMAIL.test(value)) {
       setPhase({ name: "form", fieldError: value ? EMAIL_HELP : EMAIL_EMPTY });
       return;
     }
-    setPhase({ name: "sending" });
+    const mine = ++run.current;
     try {
-      const res = await keysApi.requestKey(value, trap);
+      const res = await sendWithPow(pow, (p) => keysApi.requestKey(value, p, trap), {
+        live: () => run.current === mine,
+        onPreparing: () => setPhase({ name: "preparing" }),
+        onSending: () => setPhase({ name: "sending" }),
+      });
       setPhase({ name: "sent", delayed: res.mail_delayed === true, to: value });
     } catch (err) {
+      if (err instanceof PowCancelled) return;
       if (err instanceof ApiError && err.status === 404) {
         setPhase({ name: "closed" });
       } else if (err instanceof ApiError && err.status === 422) {
@@ -69,7 +81,18 @@ export function Keys() {
   };
 
   const sending = phase.name === "sending";
-  const showForm = phase.name === "form" || phase.name === "sending";
+  const busy = sending || phase.name === "preparing";
+  const showForm = phase.name === "form" || busy;
+  const refocus = useRef(false);
+  const cancel = () => {
+    run.current++;
+    refocus.current = true;
+    setPhase({ name: "form" });
+  };
+  const retryable =
+    phase.name === "form" &&
+    phase.error instanceof ApiError &&
+    phase.error.code === "invalid_challenge";
 
   return (
     <div class="key-page narrow">
@@ -85,7 +108,20 @@ export function Keys() {
           <h2 id="form-title">Your email address</h2>
           {phase.name === "form" && phase.error !== undefined && (
             <div style={{ marginBottom: "var(--s4)" }}>
-              <KeyError error={phase.error} action="key" innerRef={errRef} />
+              <KeyError
+                error={phase.error}
+                action="key"
+                innerRef={errRef}
+                actions={
+                  retryable ? (
+                    <p>
+                      <button class="btn" type="button" onClick={() => submit()}>
+                        Try again
+                      </button>
+                    </p>
+                  ) : undefined
+                }
+              />
             </div>
           )}
           <form class="stack" noValidate onSubmit={submit}>
@@ -104,11 +140,14 @@ export function Keys() {
                 maxLength={254}
                 placeholder="user@example.org"
                 required
-                disabled={sending}
+                disabled={busy}
                 value={email}
                 aria-invalid={fieldError ? "true" : undefined}
                 aria-describedby={fieldError ? "email-hint email-err" : "email-hint"}
-                onInput={(ev) => setEmail((ev.currentTarget as HTMLInputElement).value)}
+                onInput={(ev) => {
+                  setEmail((ev.currentTarget as HTMLInputElement).value);
+                  pow.start();
+                }}
               />
               <span id="email-hint" class="hint">
                 We send one link, valid for 60 minutes. ASCII addresses only.
@@ -120,12 +159,14 @@ export function Keys() {
               )}
             </div>
             <Honeypot value={trap} onInput={setTrap} />
-            <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={sending}>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={busy}>
               {sending ? "Sending…" : "Email me a link"}
             </button>
-            <p class="xsmall muted" role="status">
-              {sending ? "Sending…" : ""}
-            </p>
+            <MailStatus
+              step={sending ? "sending" : busy ? "preparing" : "idle"}
+              slow={pow.state.slow}
+              onCancel={cancel}
+            />
           </form>
         </section>
       )}

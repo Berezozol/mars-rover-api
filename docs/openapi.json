@@ -3417,6 +3417,28 @@
         }
       }
     },
+    "/api/v2/keys/challenge": {
+      "get": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Get Challenge",
+        "description": "A proof-of-work challenge for one mail request (solve it, send it with the request).",
+        "operationId": "get_challenge_api_v2_keys_challenge_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v2/keys/requests": {
       "post": {
         "tags": [
@@ -3429,6 +3451,30 @@
           "content": {
             "application/json": {
               "schema": {
+                "$defs": {
+                  "PowIn": {
+                    "properties": {
+                      "challenge": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "title": "Challenge"
+                      },
+                      "nonce": {
+                        "type": "string",
+                        "pattern": "^[0-9]{1,20}$",
+                        "title": "Nonce"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "challenge",
+                      "nonce"
+                    ],
+                    "title": "PowIn",
+                    "description": "A solved proof-of-work challenge: the challenge string and the decimal nonce."
+                  }
+                },
                 "properties": {
                   "email": {
                     "type": "string",
@@ -3444,6 +3490,16 @@
                       }
                     ],
                     "title": "Website"
+                  },
+                  "pow": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PowIn"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false,
@@ -3491,6 +3547,16 @@
           },
           "422": {
             "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_challenge",
             "content": {
               "application/json": {
                 "schema": {
@@ -3643,6 +3709,30 @@
           "content": {
             "application/json": {
               "schema": {
+                "$defs": {
+                  "PowIn": {
+                    "properties": {
+                      "challenge": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "title": "Challenge"
+                      },
+                      "nonce": {
+                        "type": "string",
+                        "pattern": "^[0-9]{1,20}$",
+                        "title": "Nonce"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "challenge",
+                      "nonce"
+                    ],
+                    "title": "PowIn",
+                    "description": "A solved proof-of-work challenge: the challenge string and the decimal nonce."
+                  }
+                },
                 "properties": {
                   "email": {
                     "type": "string",
@@ -3658,6 +3748,16 @@
                       }
                     ],
                     "title": "Website"
+                  },
+                  "pow": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/PowIn"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false,
@@ -3705,6 +3805,16 @@
           },
           "422": {
             "description": "validation_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_challenge",
             "content": {
               "application/json": {
                 "schema": {
@@ -3985,6 +4095,35 @@
           "items"
         ],
         "title": "CamerasResponse"
+      },
+      "ChallengeOut": {
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "title": "Challenge"
+          },
+          "algorithm": {
+            "type": "string",
+            "const": "sha256-leading-zero-bits",
+            "title": "Algorithm"
+          },
+          "difficulty": {
+            "type": "integer",
+            "title": "Difficulty"
+          },
+          "expires_at": {
+            "type": "string",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge",
+          "algorithm",
+          "difficulty",
+          "expires_at"
+        ],
+        "title": "ChallengeOut"
       },
       "DeletionPreviewOut": {
         "properties": {

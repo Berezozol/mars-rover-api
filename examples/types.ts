@@ -19,6 +19,13 @@ export interface CamerasResponse {
   items: CameraOut[];
 }
 
+export interface ChallengeOut {
+  algorithm: "sha256-leading-zero-bits";
+  challenge: string;
+  difficulty: number;
+  expires_at: string;
+}
+
 export interface DeletionPreviewOut {
   email_masked: string;
 }

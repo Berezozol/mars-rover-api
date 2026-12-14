@@ -27,6 +27,7 @@ from sqlalchemy import text
 from app.services.key_mail import KeyMailOutbox
 from app.services.mail import MemoryMailer
 from tests._apikeys import Factory, KeysApp, rows, scalar
+from tests.helpers.pow import solve
 
 V2 = "/api/v2"
 BASE_URL = "https://solindex.example"
@@ -36,11 +37,15 @@ MAIL_FROM_NAME = "Sol Index"
 
 REQUESTS = f"{V2}/keys/requests"
 CONFIRM = f"{V2}/keys/confirm"
+CHALLENGE = f"{V2}/keys/challenge"
 DELETION_REQUESTS = f"{V2}/account/deletion-requests"
 DELETION_CONFIRM = f"{V2}/account/deletion-confirm"
 ACCOUNT = f"{V2}/account"
 ACCOUNT_KEYS = f"{V2}/account/keys"
 KEY_MAIL = f"{V2}/admin/key-mail"
+MAIL_PATHS = frozenset({REQUESTS, DELETION_REQUESTS})
+TEST_POW_DIFFICULTY = 4
+AUTO: Any = object()  # "add a solved pow yourself"
 
 TOKEN_RE = re.compile(r"#token=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])")
 LINK_RE = re.compile(r"https?://[^\s]+#token=[^\s]+")
@@ -53,9 +58,10 @@ _ip_counter = itertools.count(1)
 
 
 def fresh_ip() -> str:
-    """A new documentation-range address (192.0.2.0/24 is not used by `tests/_apikeys.py`)."""
+    """A new IPv4 address in a /24 of its own (the per-network limit of mail requests would
+    otherwise count the requests of one test together); not used by `tests/_apikeys.py`."""
     n = next(_ip_counter)
-    return f"192.0.{2 + n // 250}.{n % 250 + 1}"
+    return f"45.{n % 256}.{n // 256 % 256}.7"
 
 
 def sha256(value: str) -> bytes:
@@ -74,9 +80,20 @@ def signup_overrides(**extra: Any) -> dict[str, Any]:
         "public_base_url": BASE_URL,
         # The scheduler must not take rows the tests queue; tests run the sender by hand.
         "key_mail_job_enabled": False,
+        # A cheap proof-of-work: `Signup.post` solves it for every mail request.
+        "key_signup_pow_difficulty": TEST_POW_DIFFICULTY,
     }
     values.update(extra)
+    if "key_signup_global_per_day" in extra and "key_signup_delete_reserve" not in extra:
+        # A small daily limit needs a smaller reserve (the settings check reserve < limit);
+        # tests of the 20B limit do not want a reserve unless they ask for one.
+        values["key_signup_delete_reserve"] = 0
     return values
+
+
+def set_clock(target: Any, at: datetime) -> None:
+    """Freeze the public `clock` (a callable returning a datetime) of a guard at `at`."""
+    target.clock = lambda: at
 
 
 class SlowMailer(MemoryMailer):
@@ -108,8 +125,14 @@ class Signup:
     def freeze_signup_clock(self, at: datetime) -> None:
         """Fix the "now" of the sign-up service (the UTC day of the global limit).
 
-        Uses the private `_clock` of `KeySignupService` (a public `clock` would be better)."""
-        self.env.app.state.key_signup_service._clock = lambda: at
+        Uses the private `_clock` of `KeySignupService`; the alerts and the statistics have a
+        public `clock`."""
+        state = self.env.app.state
+        state.key_signup_service._clock = lambda: at
+        for name in ("signup_alerts", "signup_stats"):
+            target = getattr(state, name, None)
+            if target is not None:
+                set_clock(target, at)
 
     async def run(self) -> None:
         """One pass of the sender (`run_outbox()` of the spec)."""
@@ -118,9 +141,36 @@ class Signup:
     def client(self, ip: str | None = None, headers: dict[str, str] | None = None) -> Any:
         return self.env.client(ip or fresh_ip(), headers)
 
+    async def challenge(self) -> dict[str, Any]:
+        """A task from `GET /keys/challenge` (asked from an address of its own, so the
+        ordinary limit of the address under test is not touched)."""
+        response = await self.client(fresh_ip()).get(CHALLENGE)
+        assert response.status_code == 200, response.text
+        task: dict[str, Any] = response.json()
+        return task
+
+    async def solved_pow(self) -> dict[str, str]:
+        """A fresh task with its solution, as the `pow` field of a request body."""
+        task = await self.challenge()
+        return {
+            "challenge": task["challenge"],
+            "nonce": solve(task["challenge"], task["difficulty"]),
+        }
+
     async def post(
-        self, path: str, body: Any, ip: str | None = None, headers: dict[str, str] | None = None
+        self,
+        path: str,
+        body: Any,
+        ip: str | None = None,
+        headers: dict[str, str] | None = None,
+        *,
+        pow_: Any = AUTO,
     ) -> httpx.Response:
+        if isinstance(body, dict) and path in MAIL_PATHS and "pow" not in body:
+            if pow_ is AUTO:
+                body = {**body, "pow": await self.solved_pow()}
+            elif pow_ is not None:
+                body = {**body, "pow": pow_}
         client = self.client(ip, headers)
         if body is None:  # httpx drops `json=None`; a JSON `null` has to be sent by hand
             return await client.post(
@@ -128,8 +178,15 @@ class Signup:
             )
         return await client.post(path, json=body)
 
-    async def request_key(self, email: str, ip: str | None = None, **extra: Any) -> httpx.Response:
-        return await self.post(REQUESTS, {"email": email, **extra}, ip)
+    async def request_key(
+        self, email: str, ip: str | None = None, *, pow_: Any = AUTO, **extra: Any
+    ) -> httpx.Response:
+        return await self.post(REQUESTS, {"email": email, **extra}, ip, pow_=pow_)
+
+    async def request_deletion(
+        self, email: str, ip: str | None = None, *, pow_: Any = AUTO, **extra: Any
+    ) -> httpx.Response:
+        return await self.post(DELETION_REQUESTS, {"email": email, **extra}, ip, pow_=pow_)
 
     async def token_for(self, email: str, purpose: str = "key") -> str:
         """Ask for a mail, run the sender and return the token of the mail sent to `email`."""
@@ -178,9 +235,10 @@ async def make_signup_app(
             clock=lambda: signup.frozen_now or datetime.now(UTC),
         )
         state.key_mail_outbox.auto_wake = False
-    limiter = getattr(env.app.state, "signup_limiter", None)
-    if limiter is not None and hasattr(limiter, "clock"):
-        limiter.clock = env.clock
+    for name in ("signup_limiter", "signup_network_limiter"):
+        limiter = getattr(env.app.state, name, None)
+        if limiter is not None and hasattr(limiter, "clock"):
+            limiter.clock = env.clock
     return signup
 
 

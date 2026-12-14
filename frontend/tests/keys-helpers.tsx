@@ -3,6 +3,7 @@
 import { screen, waitFor } from "@testing-library/preact";
 import { expect, vi } from "vitest";
 import { apiError, json, perseverance, curiosity, spirit, ingenuity, unmatched } from "./helpers";
+import { isSolved } from "./pow-stub";
 
 export const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCde"; // 43 base64url characters
 export const KEY = "si_EXAMPLEEXAMPLEEXAMPLEEXAMPLE0000"; // si_ + 32 characters
@@ -71,11 +72,59 @@ export const noContent = () => new Response(null, { status: 204 });
 export const accepted = (delayed = false) =>
   json({ status: "accepted", mail_delayed: delayed }, { status: 202 });
 
+export const CHALLENGE_ROUTE = "GET /api/v2/keys/challenge";
+
+/**
+ * Stage 20 (signup protection): a `GET /keys/challenge` handler that issues `c1`-like opaque
+ * challenges (docs/API.md), each with the given difficulty and a TTL counted from the (maybe fake) now.
+ */
+export function challengeRoute(opts: { difficulty?: number; ttlSeconds?: number } = {}) {
+  const { difficulty = 4, ttlSeconds = 600 } = opts;
+  const issued: { challenge: string; difficulty: number; expires_at: string }[] = [];
+  const handler: KeyHandler = () => {
+    const n = issued.length + 1;
+    const now = Math.floor(Date.now() / 1000);
+    const item = {
+      challenge: `v1.${now}.${difficulty}.cmFuZG9tLXJhbmRvbS0${n}.c2lnbmF0dXJl${n}`,
+      difficulty,
+      expires_at: new Date((now + ttlSeconds) * 1000).toISOString().replace(".000Z", "Z"),
+    };
+    issued.push(item);
+    return json(
+      { ...item, algorithm: "sha256-leading-zero-bits" },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  };
+  return { handler, issued };
+}
+
+export interface PowBody {
+  email?: string;
+  website?: string;
+  pow?: { challenge?: unknown; nonce?: unknown };
+}
+
+/** The `pow` of a recorded mail request is a real solution of the challenge, at least `difficulty` bits. */
+export function powIsSolved(call: Call, difficulty: number): boolean {
+  const pow = (call.body as PowBody | null)?.pow;
+  return (
+    !!pow &&
+    typeof pow.challenge === "string" &&
+    typeof pow.nonce === "string" &&
+    isSolved(pow.challenge, pow.nonce, difficulty)
+  );
+}
+
+export const invalidChallenge = () =>
+  apiError(400, "invalid_challenge", "The proof-of-work challenge is not valid");
+
 /** Routes are keyed `"METHOD /path"`. Anything else fails the test through `unmatched`. */
 export function mockKeysApi(routes: Record<string, KeyHandler | Response>) {
   const calls: Call[] = [];
   const base: Record<string, KeyHandler | Response> = {
     "GET /api/v2/rovers": json({ items: [perseverance, curiosity, spirit, ingenuity] }),
+    // Mail requests need a solved challenge (stage 20); tests that care pass their own route.
+    [CHALLENGE_ROUTE]: challengeRoute().handler,
     ...routes,
   };
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

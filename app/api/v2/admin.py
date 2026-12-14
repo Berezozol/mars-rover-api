@@ -40,7 +40,7 @@ from app.api.v2.schemas import (
     runs_out,
 )
 from app.core.config import Settings
-from app.core.errors import RateLimited, UnauthorizedError
+from app.core.errors import NotFoundError, RateLimited, UnauthorizedError
 from app.core.ratelimit import RateLimiter
 from app.db.session import get_session
 from app.schemas.usage import UsageResponse, usage_out
@@ -287,5 +287,8 @@ async def delete_account(request: Request, session: Session, account_id: int) ->
 @accounts_router.get("/key-mail", response_model=KeyMailOut, responses=_ERRORS)
 async def key_mail_status(request: Request) -> KeyMailOut:
     """State of the key mail queue (no addresses)."""
-    outbox: KeyMailOutbox = request.app.state.key_mail_outbox
-    return key_mail_out(await outbox.status())
+    outbox: KeyMailOutbox | None = request.app.state.key_mail_outbox
+    stats = request.app.state.signup_stats
+    if outbox is None or stats is None:
+        raise NotFoundError("Not found")
+    return key_mail_out(await outbox.status(), stats.rejected_today())

@@ -212,6 +212,16 @@
 # Sol Index (static files from Caddy, see @static) and the API: one upstream for both hosts.
 solindex.net, api.solindex.net {
 	import h1_only
+
+	# No access-log entry for API-key and account requests (/api/v2/keys, /api/v2/keys/...,
+	# /api/v2/account...): the log would tie a client address to the moment of an e-mail
+	# sign-up (docs/proposals/stage-20-signup-protection.md, decision 12). The app's own access
+	# log writes `-` instead of the address for the same paths. `log_skip` only suppresses the
+	# access entry of this request; every other path is logged as before by `import access_log`
+	# at the end of this block. Case-insensitive, tolerant of repeated slashes (like @admin).
+	@no_access_log path_regexp no_access_log (?i)^/+api/+v2/+(?:keys(?:/|$)|account)
+	log_skip @no_access_log
+
 	# Admin API is reachable only through an SSH tunnel to 127.0.0.1:8000 (deploy/README.md).
 	# Case-insensitive, tolerant of repeated slashes.
 	@admin path_regexp admin (?i)^/+api/+v2/+admin

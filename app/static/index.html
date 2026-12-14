@@ -84,19 +84,39 @@ image feeds and archives published by NASA/JPL.</p>
 
 <h3>How to get a key</h3>
 <ol>
-  <li>Open <a href="$origin/keys">$origin/keys</a> in the web interface, or send
-    <code>POST /api/v2/keys/requests</code> with <code>{"email": "user@example.org"}</code>
-    (<code>Content-Type: application/json</code>).</li>
+  <li>Open <a href="$origin/keys">$origin/keys</a> in the web interface, or use the API in the steps below.</li>
+  <li>Get a proof-of-work challenge: <code>GET /api/v2/keys/challenge</code> (the <code>algorithm</code> is <code>sha256-leading-zero-bits</code>). It is valid for 10 minutes and for one request.</li>
+  <li>Solve it: find a <code>nonce</code> (a decimal number) such that the SHA-256 hash of <code>challenge</code>, a colon and the nonce, as ASCII bytes, starts with <code>difficulty</code> zero bits. In Python this takes a fraction of a second.</li>
+  <li>Send <code>POST /api/v2/keys/requests</code> with <code>{"email": "user@example.org", "pow": {"challenge": "...", "nonce": "..."}}</code> (<code>Content-Type: application/json</code>).</li>
   <li>We email you a one-time link. It works for 60 minutes after the email is sent.</li>
   <li>Open the link and press the button. The key is shown once on that page: copy it right away.
     It looks like <code>si_</code> followed by 32 letters and digits.</li>
 </ol>
-<pre>curl -X POST "$origin/api/v2/keys/requests" \
-  -H "Content-Type: application/json" \
-  -d '{"email": "user@example.org"}'
-# 202 {"status": "accepted", "mail_delayed": false}</pre>
+<pre>import hashlib, itertools, json, urllib.request
+
+
+def solve(challenge: str, difficulty: int) -> str:
+    for n in itertools.count():
+        digest = hashlib.sha256(f"{challenge}:{n}".encode("ascii")).digest()
+        if int.from_bytes(digest, "big") >> (256 - difficulty) == 0:
+            return str(n)
+
+
+BASE = "$origin"
+EMAIL = "user@example.org"
+
+with urllib.request.urlopen(BASE + "/api/v2/keys/challenge") as r:
+    c = json.load(r)
+nonce = solve(c["challenge"], c["difficulty"])
+body = json.dumps({"email": EMAIL, "pow": {"challenge": c["challenge"], "nonce": nonce}}).encode("utf-8")
+req = urllib.request.Request(BASE + "/api/v2/keys/requests", data=body,
+                             headers={"Content-Type": "application/json"})
+with urllib.request.urlopen(req) as r:
+    print(r.status, r.read().decode("utf-8"))   # 202 {"status": "accepted", "mail_delayed": false}</pre>
 <p>The answer is the same for every valid address, so it does not tell whether an address is known.
 Up to 3 emails per address in 24 hours are sent; more requests get the same answer but no email.
+Requests are limited per IP (3 per hour and 5 per 24 hours) and per network (IPv4 <code>/24</code>, IPv6 <code>/40</code>: 10 per 24 hours).
+Over a limit the answer is <code>429</code> with <code>Retry-After</code>.
 <code>"mail_delayed": true</code> means the server has trouble sending email right now and will retry,
 so the email may come late. If it does not come, check your spam folder, then ask again later.
 An account can have 2 active keys.</p>
@@ -120,8 +140,9 @@ format gives <code>401 invalid_api_key</code> on v2.</p>
     <tr><td>403</td><td><code>account_blocked</code></td><td>the account is blocked</td></tr>
     <tr><td>409</td><td><code>key_limit_reached</code></td><td>the account already has 2 active keys</td></tr>
     <tr><td>400</td><td><code>invalid_token</code></td><td>the link is used, expired or wrong</td></tr>
+    <tr><td>400</td><td><code>invalid_challenge</code></td><td>the proof-of-work challenge is expired, already used, or the solution is wrong; take a new challenge and solve it</td></tr>
     <tr><td>422</td><td><code>validation_error</code></td><td>the email or the request body is not valid</td></tr>
-    <tr><td>429</td><td><code>rate_limited</code></td><td>over the rate limit, or more than 5 key requests per hour from one IP; see <code>Retry-After</code> (seconds)</td></tr>
+    <tr><td>429</td><td><code>rate_limited</code></td><td>over a limit: key requests from one IP (3 per hour, 5 per 24 hours), from one network (10 per 24 hours), or the general rate limit; see <code>Retry-After</code> (seconds)</td></tr>
     <tr><td>503</td><td><code>mail_unavailable</code></td><td>the server reached its daily email limit; see <code>Retry-After</code></td></tr>
   </tbody>
 </table>

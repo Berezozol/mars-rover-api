@@ -143,17 +143,62 @@ More: [weather.py](weather.py) (Python, standard library) and [weather.mjs](weat
 
 ## API key (optional)
 
-A key raises the rate limit. This works only on servers where key sign-up is turned on.
-Ask for a key, then open the link in the email and press the button on that page:
+A key raises the rate limit. It works only on servers where key sign-up is turned on (`404` otherwise).
+Sign-up takes three steps: get a proof-of-work challenge, solve it on your side (a fraction of a second in Python),
+then send the request with the solution. Each request needs its own challenge.
+
+**Step 1.** Get a challenge. It is valid for 10 minutes and for one request:
+
+```sh
+curl -s "$BASE/api/v2/keys/challenge" -o challenge.json
+cat challenge.json
+# {"challenge": "v1....", "algorithm": "sha256-leading-zero-bits", "difficulty": 18, "expires_at": "..."}
+```
+
+**Step 2.** Solve it. Find a `nonce` such that SHA-256 of `challenge:nonce` starts with `difficulty`
+zero bits. This Python one-liner (standard library) writes the whole request body to `body.json`:
+
+```sh
+EMAIL=user@example.org   # the address the key link is sent to
+
+python -c '
+import hashlib, itertools, json, sys
+c = json.load(sys.stdin)
+ch, d = c["challenge"], c["difficulty"]
+n = next(i for i in itertools.count()
+         if int.from_bytes(hashlib.sha256(f"{ch}:{i}".encode("ascii")).digest(), "big") >> (256 - d) == 0)
+print(json.dumps({"email": sys.argv[1], "pow": {"challenge": ch, "nonce": str(n)}}))
+' "$EMAIL" < challenge.json > body.json
+```
+
+**Step 3.** Send the request:
 
 ```sh
 curl -X POST "$BASE/api/v2/keys/requests" \
   -H "Content-Type: application/json" \
-  -d '{"email": "user@example.org"}'
+  --data @body.json
 # 202 {"status": "accepted", "mail_delayed": false}
 ```
 
-The answer is the same for any valid address. The key is shown once, on the confirmation page.
+The same three steps in one script, for PowerShell or any setup without a shell:
+[request_key.py](request_key.py), run as `python examples/request_key.py "$BASE" user@example.org` from the repository root.
+
+The answer is the same for any valid address, so it does not show whether the address is known.
+The key link comes by email; it is valid for 60 minutes after the email is sent. The key is shown
+once, on the confirmation page.
+
+Limits and errors of this request:
+
+- From one IP: 3 requests per hour and 5 per 24 hours. From one network (IPv4 `/24`, IPv6 `/40`):
+  10 per 24 hours. Deletion requests (`POST /api/v2/account/deletion-requests`, the same body with `pow`)
+  share these limits. Over a limit: `429 rate_limited` with `Retry-After` in seconds. Rejected requests do not count.
+- `400 invalid_challenge`: the challenge is expired, already used, or the solution is wrong. Get a new
+  challenge (step 1) and solve it again. Use each challenge for one request only.
+- `503 mail_unavailable`: the server's daily email limit is used up. `Retry-After` and `details.resets_at`
+  give the reset time (00:00 UTC). Key requests stop before the end of the day to keep the last
+  requests of the day for deletion requests.
+- `413`, `415` and `422`: the body is too large, `Content-Type` is not JSON, or the email is not valid.
+- Requests for challenges count toward the normal per-IP rate limit.
 To use it, send it in the `X-Api-Key` header (it stays out of proxy logs and browser history)
 or in the `api_key` parameter. If both are present, the header wins.
 

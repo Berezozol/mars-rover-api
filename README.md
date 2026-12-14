@@ -20,11 +20,26 @@ Not affiliated with or endorsed by NASA or JPL. Images courtesy of NASA/JPL-Calt
 ## Getting an API key
 
 A key is optional. With a key the limit is 120 requests per minute and 10,000 per hour per account
-(instead of the per-IP limit above). Where key sign-up is turned on, open `/keys` in the web interface
-or call `POST /api/v2/keys/requests` with `{"email": "user@example.org"}`; you get a one-time link by
-email, and the key is shown once on that page. Send it as the `X-Api-Key` header (preferred) or the `api_key`
-parameter. We keep your email, key hashes and daily request counts; you can delete them at any time
-(`DELETE /api/v2/account` with your key, or `/keys/delete`). Examples: [`examples/curl.md`](examples/curl.md).
+(instead of the per-IP limit above). Where key sign-up is turned on, open `/keys` in the web interface,
+or call the API in three steps:
+
+1. `GET /api/v2/keys/challenge` returns a proof-of-work challenge. It is valid for 10 minutes and for one request.
+2. Solve it on your side: find a `nonce` so that SHA-256 of `challenge:nonce` starts with `difficulty` zero bits
+   (a fraction of a second in Python).
+3. `POST /api/v2/keys/requests` with `{"email": "user@example.org", "pow": {"challenge": "…", "nonce": "…"}}`.
+
+The answer `202` is the same for any valid address. You get a one-time link by email, and the key is shown
+once on that page. Send the key as the `X-Api-Key` header (preferred) or the `api_key` parameter.
+We keep your email, key hashes and daily request counts; you can delete them at any time
+(`DELETE /api/v2/account` with your key, or `/keys/delete`).
+
+Sign-up limits: from one IP 3 requests per hour and 5 per 24 hours; from one network (IPv4 `/24`, IPv6 `/40`)
+10 per 24 hours. Over a limit the answer is `429` with `Retry-After`. `400 invalid_challenge` means: take a new
+challenge. The sign-up endpoints do not accept requests from web pages of other sites (no CORS); call them from
+a script or from curl.
+
+Examples: [`examples/curl.md`](examples/curl.md) (three steps with a Python one-liner) and
+[`examples/request_key.py`](examples/request_key.py) (all steps in one script).
 
 ## v2 endpoints for summaries and bulk lookups
 

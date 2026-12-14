@@ -1,10 +1,10 @@
 // Stage 20B, screens `/keys` (AC-28) and `/keys/delete` step 1 (AC-31).
 // Written against docs/API.md ("Ключи API (этап 20B)"), design/mockups/keys*.html and the stage spec.
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { apiError, json } from "./helpers";
-import { accepted, deferred, EMAIL, mockKeysApi, type Call } from "./keys-helpers";
+import { accepted, deferred, EMAIL, mockKeysApi, powIsSolved, type Call } from "./keys-helpers";
 
 const REQUESTS = "/api/v2/keys/requests";
 const DELETION = "/api/v2/account/deletion-requests";
@@ -62,6 +62,8 @@ for (const s of SCREENS) {
       const calls = m.to("POST", s.endpoint);
       expect(calls).toHaveLength(1);
       expect((calls.at(0)!.body as { email: string }).email).toBe(EMAIL);
+      // Stage 20: the body carries a real solution of the issued challenge (difficulty 4 here).
+      expect(powIsSolved(calls.at(0)!, 4)).toBe(true);
       // The answer must not reveal whether the address is known.
       expect(
         screen.queryByText(/not registered|no account found|we found|already registered/i),
@@ -93,7 +95,10 @@ for (const s of SCREENS) {
       );
     });
 
-    it(`${s.ac} shows 429 with the wait time taken from Retry-After`, async () => {
+    it(`${s.ac} shows 429 with the time to try again taken from Retry-After (stage 20: AC-23)`, async () => {
+      // Fixed local clock: 10:00, so Retry-After 2520 s (42 min) is "10:42".
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 14, 10, 0, 0));
       open(s.path, {
         [`POST ${s.endpoint}`]: apiError(429, "rate_limited", "Rate limit exceeded", null, {
           "Retry-After": "2520",
@@ -102,7 +107,9 @@ for (const s of SCREENS) {
       await screen.findByRole("heading", { level: 1 });
       await submit(s.button);
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toMatch(/42 minutes/i);
+      expect(alert.textContent).toMatch(/too many requests from your network/i);
+      expect(alert.textContent).toMatch(/try again after 10:42/i);
+      // A rate limit is final: no automatic retry (only invalid_challenge is retried).
     });
 
     it(`${s.ac} shows 503 with the wait time taken from Retry-After`, async () => {
@@ -151,7 +158,7 @@ for (const s of SCREENS) {
       }
     });
 
-    it(`${s.ac} rounds a Retry-After that is not a whole minute up`, async () => {
+    it(`${s.ac} names a clock time (HH:MM) for a Retry-After that is not a whole minute`, async () => {
       open(s.path, {
         [`POST ${s.endpoint}`]: apiError(429, "rate_limited", "Rate limit exceeded", null, {
           "Retry-After": "61",
@@ -159,7 +166,9 @@ for (const s of SCREENS) {
       });
       await screen.findByRole("heading", { level: 1 });
       await submit(s.button);
-      expect((await screen.findByRole("alert")).textContent).toMatch(/2 minutes/i);
+      expect((await screen.findByRole("alert")).textContent).toMatch(
+        /try again after \d{2}:\d{2}/i,
+      );
     });
 
     it(`${s.ac} disables the button while the request is in flight and announces it`, async () => {
@@ -273,8 +282,11 @@ describe("AC-31 /keys/delete step 1 specifics", () => {
     await submit(/email me a deletion link/i, "nobody@example.org");
     await screen.findByText(/check your mail/i);
     const call = m.one("POST", DELETION, 0) as Call;
+    // Stage 20: `pow` is part of the shape; the honeypot is sent only when filled.
     expect(Object.keys(call.body as object).sort()).toEqual(
-      Object.keys(call.body as object).includes("website") ? ["email", "website"] : ["email"],
+      Object.keys(call.body as object).includes("website")
+        ? ["email", "pow", "website"]
+        : ["email", "pow"],
     );
   });
 });

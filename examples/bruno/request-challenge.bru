@@ -1,0 +1,16 @@
+meta {
+  name: request-challenge
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v2/keys/challenge
+  body: none
+  auth: none
+}
+
+docs {
+  Step 1 of key sign-up: a proof-of-work challenge. It is valid for 10 minutes and for one request.
+  Solve it before you send request-key: the steps are in the docs of request-key.
+}

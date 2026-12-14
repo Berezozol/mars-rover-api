@@ -198,9 +198,11 @@ async def test_ac3_mails_go_only_to_new_and_known_addresses_within_the_limit(
     sent = [r["email"] for r in queued if r["status"] == "sent"]
     assert sorted(sent) == sorted([E, E2])
     # Every valid request leaves a row (equal work for every address); the unwanted ones are
-    # `skipped`: the blocked address, the second E and the trap.
+    # `skipped`: the blocked address and the second E. A request with the trap field filled
+    # leaves no row at all (stage 20B protection, ADR-5; before it, it was a `skipped` row).
     skipped = sorted(r["email"] for r in queued if r["status"] == "skipped")
-    assert skipped == sorted([EB, E, "bot@example.org"])
+    assert skipped == sorted([EB, E])
+    assert "bot@example.org" not in [r["email"] for r in queued]
 
 
 @pytest.mark.parametrize("website", ["x", "http://spam.example", " "], ids=["x", "url", "space"])
@@ -214,9 +216,8 @@ async def test_ac3_a_filled_trap_field_gets_202_and_no_mail(
     assert response.status_code == 202 and response.json() == ACCEPTED
     await se.run()
     assert se.mailer.sent == []
-    queued = await request_rows(se.factory)
-    assert [(r["email"], r["status"]) for r in queued] == [(E, "skipped")]
-    assert queued[0]["token_hash"] is None
+    # ADR-5 (stage 20B protection): the trap writes no row (before it: one `skipped` row).
+    assert await request_rows(se.factory) == []
 
 
 async def test_ac3_an_empty_trap_field_is_a_normal_request(make_keys_app: MakeApp) -> None:
@@ -427,9 +428,10 @@ async def test_ac4_a_body_that_is_not_declared_json_is_415(
 async def test_ac4_json_with_a_charset_parameter_is_accepted(make_keys_app: MakeApp) -> None:
     se = await make_signup_app(make_keys_app)
 
+    body = json.dumps({"email": "a@example.org", "pow": await se.solved_pow()}).encode()
     response = await se.client().post(
         REQUESTS,
-        content=b'{"email": "a@example.org"}',
+        content=body,
         headers={"Content-Type": "application/json; charset=utf-8"},
     )
 
@@ -452,8 +454,10 @@ async def test_ac4_a_body_over_2_kib_is_413(make_keys_app: MakeApp, path: str) -
 
 async def test_ac4_a_body_of_exactly_2_kib_is_not_too_large(make_keys_app: MakeApp) -> None:
     se = await make_signup_app(make_keys_app)
-    filler = 2048 - len(json.dumps({"email": "a@example.org", "website": ""}).encode())
-    body = json.dumps({"email": "a@example.org", "website": "x" * filler}).encode()
+    task = await se.solved_pow()
+    head = {"email": "a@example.org", "pow": task, "website": ""}
+    filler = 2048 - len(json.dumps(head).encode())
+    body = json.dumps({**head, "website": "x" * filler}).encode()
     assert len(body) == 2048
 
     response = await se.client().post(
@@ -594,14 +598,16 @@ async def test_ac6_skipped_requests_count_in_the_global_limit_but_send_no_mail(
     se = await make_signup_app(
         make_keys_app, key_signup_global_per_day=3, key_signup_per_email_per_day=1
     )
+    await create_account(se.factory, EB, blocked=True, block_reason="abuse")
     first = await se.request_key(E)
     over_address_limit = await se.request_key(E)
-    trap = await se.request_key("bot@example.org", website="x")
+    blocked_account = await se.request_key(EB)
 
     blocked = await se.request_key("second@example.org")
     await se.run()
 
-    assert [first.status_code, over_address_limit.status_code, trap.status_code] == [202] * 3
+    statuses = [first.status_code, over_address_limit.status_code, blocked_account.status_code]
+    assert statuses == [202] * 3
     assert_error(blocked, 503, "mail_unavailable")
     assert recipients(se.mailer) == [E]
     assert sorted(r["status"] for r in await request_rows(se.factory)) == [
@@ -848,7 +854,8 @@ async def test_ac23_the_link_uses_public_base_url_whatever_the_host_header(
 ) -> None:
     se = await make_signup_app(make_keys_app)
 
-    response = await se.client(headers={"Host": host}).post(REQUESTS, json={"email": E})
+    body = {"email": E, "pow": await se.solved_pow()}
+    response = await se.client(headers={"Host": host}).post(REQUESTS, json=body)
     assert response.status_code == 202, response.text
     await se.run()
 
@@ -863,7 +870,8 @@ async def test_ac23_x_forwarded_host_does_not_change_the_link_either(
 ) -> None:
     se = await make_signup_app(make_keys_app)
 
-    await se.client(headers={"X-Forwarded-Host": "evil.example"}).post(REQUESTS, json={"email": E})
+    body = {"email": E, "pow": await se.solved_pow()}
+    await se.client(headers={"X-Forwarded-Host": "evil.example"}).post(REQUESTS, json=body)
     await se.run()
 
     message = last_mail_to(se.mailer, E)
@@ -875,7 +883,8 @@ async def test_ac23_the_deletion_link_is_built_the_same_way(make_keys_app: MakeA
     se = await make_signup_app(make_keys_app)
     await account_with_key(se.factory, E2)
 
-    await se.client(headers={"Host": "evil.example"}).post(DELETION_REQUESTS, json={"email": E2})
+    body = {"email": E2, "pow": await se.solved_pow()}
+    await se.client(headers={"Host": "evil.example"}).post(DELETION_REQUESTS, json=body)
     await se.run()
 
     message = last_mail_to(se.mailer, E2)

@@ -8,6 +8,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,6 +21,9 @@ from app.services.health import RoverFreshness, get_sync_freshness
 from app.services.sync import SyncResult
 from app.sources.locations import KINDS, LOCATION_MISSIONS
 from app.sources.samples import SAMPLES_ROVER
+
+if TYPE_CHECKING:
+    from app.services.signup_guard import SignupAlerts
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +126,9 @@ class AlertMonitor:
         self._stale: dict[str, bool] = {}
         self._location_stale: dict[str, bool] = {}
         self._samples_stale = False
+        # Set by the application when self-service keys are on: unsent sign-up alerts are
+        # repeated by ``check``.
+        self.signup_alerts: SignupAlerts | None = None
 
     async def check(self, now: datetime | None = None) -> str | None:
         """Check freshness and alert on changes; returns the text sent (None if nothing)."""
@@ -130,8 +137,19 @@ class AlertMonitor:
             await self._check_photos(now),
             await self._check_locations(now),
             await self._check_samples(now),
+            await self._retry_signup_alerts(),
         ]
         sent = [text for text in texts if text]
+        return "\n".join(sent) if sent else None
+
+    async def _retry_signup_alerts(self) -> str | None:
+        if self.signup_alerts is None:
+            return None
+        try:
+            sent = await self.signup_alerts.retry_pending()
+        except Exception as exc:
+            logger.warning("Sign-up alert retry failed: %s", type(exc).__name__)
+            return None
         return "\n".join(sent) if sent else None
 
     async def _check_photos(self, now: datetime) -> str | None:
@@ -300,6 +318,22 @@ def rad_sync_message(exit_code: int, error: str | None) -> str:
     state = "server unavailable, run stopped" if exit_code == 3 else "files left unloaded"
     text = f"{PREFIX} MSL RAD sync: {state} (exit code {exit_code})"
     return f"{text}\nerror: {_truncate(error)}" if error else text
+
+
+def signup_budget_message(used: int, limit: int, rejected: dict[str, int], reserve: int = 0) -> str:
+    """Text for the daily mail request budget of self-service keys (no addresses).
+
+    ``reserve``: the places kept for deletion requests; at ``limit - reserve`` (below the
+    limit) the key requests are closed for the day."""
+    counts = ", ".join(f"{reason} {count}" for reason, count in rejected.items())
+    tail = f"Rejected today: {counts}. To close sign-up: KEY_SIGNUP_ENABLED=false and restart."
+    if used < limit and reserve > 0 and used >= limit - reserve:
+        return (
+            f"{PREFIX} Key sign-up: key requests closed for today ({used} of {limit} used, "
+            f"the rest is kept for data deletion). {tail}"
+        )
+    head = "limit reached, " if used >= limit else ""
+    return f"{PREFIX} Key sign-up: {head}{used} of {limit} mail requests used today (UTC). {tail}"
 
 
 def _when(value: datetime | None) -> str:

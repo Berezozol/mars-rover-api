@@ -14,6 +14,7 @@ export default defineConfig({
     "data-texts.spec.ts",
     "keys-flow.spec.ts",
     "ac32-keys.spec.ts",
+    "keys-pow.spec.ts",
     "url-state.spec.ts",
     "shell-nav.spec.ts",
     "first-screen.spec.ts",

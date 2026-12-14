@@ -216,7 +216,19 @@ class Settings(BaseSettings):
     # Self-service keys by e-mail (stage 20B); works only with API_KEYS_ENABLED and SMTP_HOST.
     key_signup_enabled: bool = False
     # Requests for a key or a deletion link per client address (IPv6: per /48 network) and hour.
-    key_signup_per_ip_per_hour: int = Field(default=5, ge=1)
+    key_signup_per_ip_per_hour: int = Field(default=3, ge=1)
+    # The same per client address (IPv6: /48) and 24 hours, and per network (IPv4 /24,
+    # IPv6 /40) and 24 hours. Ranges are checked in ``check_signup_settings``.
+    key_signup_per_ip_per_day: int = 5
+    key_signup_per_network_per_day: int = 10
+    # The last places of the daily limit kept for deletion requests.
+    key_signup_delete_reserve: int = 5
+    # Proof-of-work of mail requests: leading zero bits of SHA-256 (0 = off, max 28), the life
+    # of a challenge in seconds (60..3600).
+    key_signup_pow_difficulty: int = 18
+    key_signup_pow_ttl_seconds: int = 600
+    # A Telegram alert at this percent of the daily limit (1..99) and at 100%.
+    key_signup_alert_percent: int = 50
     # Mails per address and 24 hours (key and deletion mails together).
     key_signup_per_email_per_day: int = Field(default=3, ge=1)
     # Mail requests of the whole server per UTC day (reset at 00:00 UTC), all valid requests
@@ -372,9 +384,26 @@ def check_pool_settings(settings: Settings) -> None:
         raise ValueError("HEAVY_QUERY_CONCURRENCY must be < DB_POOL_SIZE + DB_MAX_OVERFLOW")
 
 
+def _check_signup_numbers(settings: Settings) -> None:
+    """Ranges of the sign-up limits; the error names the variable."""
+    if not 0 <= settings.key_signup_pow_difficulty <= 28:
+        raise ValueError("KEY_SIGNUP_POW_DIFFICULTY must be 0..28")
+    if not 60 <= settings.key_signup_pow_ttl_seconds <= 3600:
+        raise ValueError("KEY_SIGNUP_POW_TTL_SECONDS must be 60..3600")
+    if settings.key_signup_per_ip_per_day < 1:
+        raise ValueError("KEY_SIGNUP_PER_IP_PER_DAY must be >= 1")
+    if settings.key_signup_per_network_per_day < 1:
+        raise ValueError("KEY_SIGNUP_PER_NETWORK_PER_DAY must be >= 1")
+    if not 0 <= settings.key_signup_delete_reserve < settings.key_signup_global_per_day:
+        raise ValueError("KEY_SIGNUP_DELETE_RESERVE must be 0..KEY_SIGNUP_GLOBAL_PER_DAY - 1")
+    if not 1 <= settings.key_signup_alert_percent <= 99:
+        raise ValueError("KEY_SIGNUP_ALERT_PERCENT must be 1..99")
+
+
 def check_signup_settings(settings: Settings) -> None:
     """Sign-up needs the mail settings; the error names the missing variable (never a value).
     ``create_app`` repeats it for ``model_copy`` settings."""
+    _check_signup_numbers(settings)
     if not settings.key_signup_enabled:
         return
     for name, value in (

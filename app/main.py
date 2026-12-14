@@ -1,6 +1,8 @@
 """Application factory."""
 
 import asyncio
+import contextlib
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -52,12 +54,15 @@ from app.services.mail import SmtpMailer
 from app.services.mer_images import MerImageService
 from app.services.sample_sync import SampleSyncService
 from app.services.scheduler import AlertScheduler, ApiKeyScheduler, SyncScheduler, UsageScheduler
+from app.services.signup_guard import PowGuard, SignupAlerts, SignupStats
 from app.services.sync import SyncService
 from app.services.usage import UsageCounter, UsageService
 from app.sources.base import SourceAdapter
 from app.sources.http import UpstreamClient
 from app.sources.registry import build_adapter
 
+# Most clients (addresses or networks) one mail request limiter tracks.
+SIGNUP_MAX_KEYS = 5_000
 # Bodies below this many bytes are sent as is.
 GZIP_MINIMUM_SIZE = 1000
 # zlib level 1: an 8 MB v1 list compresses ~85x in ~11 ms; level 6 gains ~25% more ratio at
@@ -83,7 +88,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
       cache (``clock``, ``clear()``), usage counters (``await flush()``), account service.
     - ``mailer`` (``Mailer``; tests set a ``MemoryMailer``), ``key_mail_outbox`` (``run_once()``,
       ``wake()``, ``degraded``, ``status()``; ``auto_wake = False`` stops the background send),
-      ``signup_limiter`` (``RateLimiter`` of mail requests per IP), ``key_signup_service``
+      ``signup_limiter`` and ``signup_network_limiter`` (``RateLimiter`` of mail requests per
+      address and per network), ``pow_guard`` (``PowGuard``; ``used``, ``clock``), ``signup_stats``
+      (``SignupStats``), ``signup_alerts`` (``SignupAlerts``; ``await drain()``) and
+      ``key_signup_service``
       (only with API_KEYS_ENABLED, KEY_SIGNUP_ENABLED and SMTP_HOST).
     - ``alert_monitor``: ``AlertMonitor`` when Telegram alerts are configured, else None.
     - ``mer_image_service``: ``MerImageService`` of the Spirit/Opportunity full frames (a stub
@@ -198,6 +206,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     _document_api_key(app)
     app.state.mailer = None
     app.state.key_mail_outbox = None
+    app.state.pow_guard = None
+    app.state.signup_stats = None
+    app.state.signup_alerts = None
     if settings.api_keys_enabled:
         _setup_api_keys(app, settings)
 
@@ -314,7 +325,25 @@ def _setup_signup(app: FastAPI, settings: Settings) -> None:
     app.state.key_mail_outbox = KeyMailOutbox(
         app.state.worker_session_factory, lambda: app.state.mailer, settings
     )
-    app.state.signup_limiter = RateLimiter([(settings.key_signup_per_ip_per_hour, 3600)])
+    # Per client address: hour and 24 hours; per network: 24 hours (in memory, stage 20B).
+    app.state.signup_limiter = RateLimiter(
+        [
+            (settings.key_signup_per_ip_per_hour, 3600),
+            (settings.key_signup_per_ip_per_day, 86400),
+        ],
+        max_keys=SIGNUP_MAX_KEYS,
+    )
+    app.state.signup_network_limiter = RateLimiter(
+        [(settings.key_signup_per_network_per_day, 86400)], max_keys=SIGNUP_MAX_KEYS
+    )
+    # The secret lives as long as the process: challenges of an earlier run are not valid.
+    app.state.pow_guard = PowGuard(secrets.token_bytes(32), settings)
+    app.state.signup_stats = SignupStats()
+    monitor: AlertMonitor | None = app.state.alert_monitor
+    notifier = TelegramNotifier.from_settings(settings)
+    app.state.signup_alerts = SignupAlerts(notifier, settings, stats=app.state.signup_stats)
+    if monitor is not None:
+        monitor.signup_alerts = app.state.signup_alerts
     app.state.key_signup_service = KeySignupService(settings, app.state.api_key_service)
 
 
@@ -392,6 +421,9 @@ async def _stop_api_key_jobs(app: FastAPI) -> None:
     if scheduler is not None:
         app.state.api_key_scheduler = None
         await scheduler.shutdown()
+    if app.state.signup_alerts is not None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(app.state.signup_alerts.drain(), 10)
     if app.state.key_mail_outbox is not None:
         await app.state.key_mail_outbox.aclose()
 

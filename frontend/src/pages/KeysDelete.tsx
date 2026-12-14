@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
-import { DelayedNote, Honeypot, KeyError } from "../components/KeyParts";
-import { useTitle } from "../lib/hooks";
+import { DelayedNote, Honeypot, KeyError, MailStatus } from "../components/KeyParts";
+import { PowCancelled, sendWithPow, useTitle, usePow } from "../lib/hooks";
 import { clearLinkFlag, takeLinkFlag, takeToken, useNoReferrer } from "../lib/keys";
 import { Link } from "../router";
 
@@ -11,6 +11,7 @@ const EMAIL_EMPTY = "Enter your email address.";
 
 type Phase =
   | { name: "form"; error?: unknown; fieldError?: string }
+  | { name: "preparing" }
   | { name: "sending" }
   | { name: "sent"; delayed: boolean; to: string }
   | { name: "checking" }
@@ -36,6 +37,9 @@ export function KeysDelete() {
   const token = link.token;
   const [email, setEmail] = useState("");
   const [trap, setTrap] = useState("");
+  const pow = usePow();
+  // Bumped by "Cancel": a request that is still waiting for its task then does nothing.
+  const run = useRef(0);
   const [phase, setPhase] = useState<Phase>(() =>
     token === null ? { name: "form" } : token ? { name: "checking" } : { name: "invalid" },
   );
@@ -84,7 +88,10 @@ export function KeysDelete() {
     }
     if (name === "sent" || name === "confirm" || name === "done" || name === "invalid") {
       headRef.current?.focus();
-    } else if (name === "form" && fieldError) emailRef.current?.focus();
+    } else if (name === "form" && (fieldError || refocus.current)) {
+      refocus.current = false;
+      emailRef.current?.focus();
+    }
   }, [name, fieldError]);
 
   // A failed request: the focus goes to the message (the button was disabled meanwhile).
@@ -92,19 +99,24 @@ export function KeysDelete() {
     if (formError !== undefined || confirmError !== undefined) errRef.current?.focus();
   }, [formError, confirmError]);
 
-  const submit = async (e: Event) => {
-    e.preventDefault();
-    if (phase.name === "sending") return;
+  const submit = async (e?: Event) => {
+    e?.preventDefault();
+    if (phase.name === "sending" || phase.name === "preparing") return;
     const value = email.trim();
     if (!EMAIL.test(value)) {
       setPhase({ name: "form", fieldError: value ? EMAIL_HELP : EMAIL_EMPTY });
       return;
     }
-    setPhase({ name: "sending" });
+    const mine = ++run.current;
     try {
-      const res = await keysApi.requestDeletion(value, trap);
+      const res = await sendWithPow(pow, (p) => keysApi.requestDeletion(value, p, trap), {
+        live: () => run.current === mine,
+        onPreparing: () => setPhase({ name: "preparing" }),
+        onSending: () => setPhase({ name: "sending" }),
+      });
       setPhase({ name: "sent", delayed: res.mail_delayed === true, to: value });
     } catch (err) {
+      if (err instanceof PowCancelled) return;
       if (err instanceof ApiError && err.status === 422) {
         setPhase({ name: "form", fieldError: EMAIL_HELP });
       } else {
@@ -131,13 +143,24 @@ export function KeysDelete() {
   };
 
   const sending = phase.name === "sending";
+  const busy = sending || phase.name === "preparing";
+  const refocus = useRef(false);
+  const cancel = () => {
+    run.current++;
+    refocus.current = true;
+    setPhase({ name: "form" });
+  };
+  const retryable =
+    phase.name === "form" &&
+    phase.error instanceof ApiError &&
+    phase.error.code === "invalid_challenge";
   const deleting = phase.name === "deleting";
 
   return (
     <div class="key-page narrow">
       <h1>Delete my data</h1>
 
-      {(phase.name === "form" || sending) && (
+      {(phase.name === "form" || busy) && (
         <section class="card panel" aria-labelledby="form-title">
           <h2 id="form-title">Delete by email</h2>
           <p class="small muted">
@@ -152,7 +175,20 @@ export function KeysDelete() {
           )}
           {phase.name === "form" && phase.error !== undefined && (
             <div style={{ marginBottom: "var(--s4)" }}>
-              <KeyError error={phase.error} action="deletion" innerRef={errRef} />
+              <KeyError
+                error={phase.error}
+                action="deletion"
+                innerRef={errRef}
+                actions={
+                  retryable ? (
+                    <p>
+                      <button class="btn" type="button" onClick={() => submit()}>
+                        Try again
+                      </button>
+                    </p>
+                  ) : undefined
+                }
+              />
             </div>
           )}
           <form class="stack" noValidate onSubmit={submit}>
@@ -170,11 +206,14 @@ export function KeysDelete() {
                 spellcheck={false}
                 maxLength={254}
                 placeholder="user@example.org"
-                disabled={sending}
+                disabled={busy}
                 value={email}
                 aria-invalid={fieldError ? "true" : undefined}
                 aria-describedby={fieldError ? "email-hint email-err" : "email-hint"}
-                onInput={(ev) => setEmail((ev.currentTarget as HTMLInputElement).value)}
+                onInput={(ev) => {
+                  setEmail((ev.currentTarget as HTMLInputElement).value);
+                  pow.start();
+                }}
               />
               <span id="email-hint" class="hint">
                 The address you used to get your key.
@@ -186,12 +225,14 @@ export function KeysDelete() {
               )}
             </div>
             <Honeypot value={trap} onInput={setTrap} />
-            <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={sending}>
+            <button class="btn btn-primary btn-lg btn-block" type="submit" disabled={busy}>
               {sending ? "Sending…" : "Email me a deletion link"}
             </button>
-            <p class="xsmall muted" role="status">
-              {sending ? "Sending…" : ""}
-            </p>
+            <MailStatus
+              step={sending ? "sending" : busy ? "preparing" : "idle"}
+              slow={pow.state.slow}
+              onCancel={cancel}
+            />
           </form>
         </section>
       )}

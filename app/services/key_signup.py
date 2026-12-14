@@ -6,7 +6,7 @@ the caller: the service only decides whether a row is queued.
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +33,9 @@ class RequestOutcome:
     """``queued``: the row is pending (a mail will be sent); else it is stored as skipped."""
 
     queued: bool
+    # The day's (UTC) count of mail requests including this one.
+    day_total: int = 0
+    day: date = date.min
 
 
 class KeySignupService:
@@ -41,12 +44,10 @@ class KeySignupService:
         self._keys = keys
         self._clock = clock
 
-    async def request(
-        self, session: AsyncSession, email: str, purpose: str, honeypot: str | None = None
-    ) -> RequestOutcome:
+    async def request(self, session: AsyncSession, email: str, purpose: str) -> RequestOutcome:
         """Queue a mail to ``email`` (lowercase, valid) unless a limit or the account state says
-        no. ``MailUnavailable`` when the server's daily limit is used; nothing else depends on
-        the address."""
+        no. ``MailUnavailable`` when the server's daily limit is used (for a key request: the
+        limit less the places reserved for deletion); nothing else depends on the address."""
         domain = email.rpartition("@")[2]
         if domain in self._settings.key_email_blocked_domain_set:
             raise InvalidParam("email", "this e-mail domain is not accepted")
@@ -55,10 +56,13 @@ class KeySignupService:
         day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         await repo.lock_mail_requests(session)
         total, _ = await repo.count_mail_requests(session, day_start)
-        if total >= self._settings.key_signup_global_per_day:
+        limit = self._settings.key_signup_global_per_day
+        if purpose == "key":
+            limit -= self._settings.key_signup_delete_reserve
+        if total >= limit:
             await session.rollback()
             raise MailUnavailable(day_start + _DAY, now)
-        wanted = not honeypot and await self._wanted(session, email, purpose, since)
+        wanted = await self._wanted(session, email, purpose, since)
         # One row and one commit for every valid request, wanted or not, so that the work
         # (and the global count) does not depend on the address.
         request = await repo.add_mail_request(
@@ -68,7 +72,7 @@ class KeySignupService:
         logger.info(
             "Mail request stored request=%d purpose=%s queued=%s", request.id, purpose, wanted
         )
-        return RequestOutcome(wanted)
+        return RequestOutcome(wanted, total + 1, day_start.date())
 
     async def _wanted(
         self, session: AsyncSession, email: str, purpose: str, since: datetime

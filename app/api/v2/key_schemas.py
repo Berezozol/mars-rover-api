@@ -21,6 +21,22 @@ TOKEN_PATTERN = r"^[A-Za-z0-9_-]{43}$"
 Token = Annotated[StrictStr, Field(pattern=TOKEN_PATTERN)]
 
 
+class PowIn(BaseModel):
+    """A solved proof-of-work challenge: the challenge string and the decimal nonce."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    challenge: Annotated[StrictStr, Field(max_length=128)]
+    nonce: Annotated[StrictStr, Field(pattern=r"^[0-9]{1,20}$")]
+
+
+class ChallengeOut(BaseModel):
+    challenge: str
+    algorithm: Literal["sha256-leading-zero-bits"]
+    difficulty: int
+    expires_at: UtcDateTime
+
+
 class MailRequestIn(BaseModel):
     """POST /keys/requests and /account/deletion-requests body; ``website`` is the honeypot."""
 
@@ -28,6 +44,7 @@ class MailRequestIn(BaseModel):
 
     email: StrictStr
     website: StrictStr | None = None
+    pow: PowIn | None = None
 
     @field_validator("email")
     @classmethod
@@ -84,11 +101,22 @@ class OwnAccountOut(BaseModel):
     limits: LimitsOut
 
 
+class RejectedOut(BaseModel):
+    ip: int
+    network: int
+    challenge: int
+    honeypot: int
+
+
 class KeyMailOut(BaseModel):
     pending: int
     sent_24h: int
     failed_24h: int
     global_limit: int
+    delete_reserve: int
+    requests_today: int
+    pow_difficulty: int
+    rejected_today: RejectedOut
     last_success_at: UtcDateTime | None
     last_error_at: UtcDateTime | None
 
@@ -120,5 +148,5 @@ def own_account_out(own: OwnAccount, settings: Settings) -> OwnAccountOut:
     )
 
 
-def key_mail_out(status: MailStatus) -> KeyMailOut:
-    return KeyMailOut(**vars(status))
+def key_mail_out(status: MailStatus, rejected: dict[str, int]) -> KeyMailOut:
+    return KeyMailOut(**vars(status), rejected_today=RejectedOut(**rejected))

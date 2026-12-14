@@ -12,7 +12,7 @@ import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -36,6 +36,9 @@ class MailStatus:
     sent_24h: int
     failed_24h: int
     global_limit: int
+    delete_reserve: int
+    requests_today: int
+    pow_difficulty: int
     last_success_at: datetime | None
     last_error_at: datetime | None
 
@@ -177,15 +180,20 @@ class KeyMailOutbox:
 
     async def status(self) -> MailStatus:
         now = self._clock()
+        day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         async with self._session_factory() as session:
             pending, sent, failed, last_sent = await repo.mail_counters(
                 session, now - timedelta(hours=24)
             )
+            requests_today, _ = await repo.count_mail_requests(session, day_start)
         return MailStatus(
             pending=pending,
             sent_24h=sent,
             failed_24h=failed,
             global_limit=self._settings.key_signup_global_per_day,
+            delete_reserve=self._settings.key_signup_delete_reserve,
+            requests_today=requests_today,
+            pow_difficulty=self._settings.key_signup_pow_difficulty,
             last_success_at=self.last_success_at or last_sent,
             last_error_at=self.last_error_at,
         )

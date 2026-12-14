@@ -1,7 +1,7 @@
 meta {
   name: request-key
   type: http
-  seq: 10
+  seq: 11
 }
 
 post {
@@ -12,6 +12,23 @@ post {
 
 body:json {
   {
-    "email": "user@example.org"
+    "email": "user@example.org",
+    "pow": {
+      "challenge": "PASTE_CHALLENGE_FROM_request-challenge",
+      "nonce": "PASTE_NONCE"
+    }
   }
+}
+
+docs {
+  Step 3 of key sign-up: the request with the solved challenge. Bruno does not solve the challenge itself.
+
+  1. Run request-challenge. Save its response body to challenge.json.
+  2. Solve it: python examples/request_key.py <base-url> user@example.org does all steps in one go,
+     or use the one-liner in examples/curl.md (step 2), which writes the complete body to body.json.
+  3. Paste the "challenge" and the "nonce" from the solution here, and set "email".
+  4. Send. 202 {"status": "accepted", "mail_delayed": false} means the email is on its way.
+
+  Without a valid "pow" the answer is 422 (missing) or 400 invalid_challenge (wrong or used).
+  Each request needs its own challenge: after 400, run request-challenge again.
 }

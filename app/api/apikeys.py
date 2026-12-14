@@ -96,7 +96,13 @@ def site_key(scope: Scope) -> str:
     return _network_key(scope, 48)
 
 
-def _network_key(scope: Scope, prefix: int) -> str:
+def signup_network_key(scope: Scope) -> str:
+    """The key of the client's network for mail requests: an IPv4 address (also an
+    IPv4-mapped one) is reduced to its /24 network, an IPv6 one to its /40 network."""
+    return _network_key(scope, 40, 24)
+
+
+def _network_key(scope: Scope, prefix: int, v4_prefix: int = 32) -> str:
     client = scope.get("client")
     if not client:
         return UNKNOWN_CLIENT
@@ -110,9 +116,15 @@ def _network_key(scope: Scope, prefix: int) -> str:
         # IPv4-mapped addresses are IPv4 clients.
         mapped = parsed.ipv4_mapped
         if mapped is not None:
-            return str(mapped)
+            return _v4_key(str(mapped), v4_prefix)
         return str(ipaddress.ip_network(f"{parsed}/{prefix}", strict=False))
-    return address
+    return _v4_key(address, v4_prefix)
+
+
+def _v4_key(address: str, prefix: int) -> str:
+    if prefix >= 32:
+        return address
+    return str(ipaddress.ip_network(f"{address}/{prefix}", strict=False))
 
 
 def rate_identity(scope: Scope) -> RateIdentity:

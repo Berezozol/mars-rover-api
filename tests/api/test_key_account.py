@@ -792,13 +792,19 @@ KEY_MAIL_FIELDS = [
     "sent_24h",
     "failed_24h",
     "global_limit",
+    "delete_reserve",
+    "requests_today",
+    "pow_difficulty",
+    "rejected_today",
     "last_success_at",
     "last_error_at",
 ]
 
 
 async def test_ac27_an_empty_queue_has_zero_counters_and_no_times(make_keys_app: MakeApp) -> None:
-    se = await make_signup_app(make_keys_app, key_signup_global_per_day=100)
+    se = await make_signup_app(
+        make_keys_app, key_signup_global_per_day=100, key_signup_delete_reserve=7
+    )
 
     response = await se.env.admin().get(KEY_MAIL)
 
@@ -809,6 +815,10 @@ async def test_ac27_an_empty_queue_has_zero_counters_and_no_times(make_keys_app:
         "sent_24h": 0,
         "failed_24h": 0,
         "global_limit": 100,
+        "delete_reserve": 7,
+        "requests_today": 0,
+        "pow_difficulty": 4,
+        "rejected_today": {"ip": 0, "network": 0, "challenge": 0, "honeypot": 0},
         "last_success_at": None,
         "last_error_at": None,
     }

@@ -291,9 +291,12 @@ async def test_ac27_a_real_failure_still_counts_next_to_a_dropped_mail(
 
 
 async def test_ac27_skipped_requests_are_not_pending_or_failed(make_keys_app: MakeApp) -> None:
-    se = await make_signup_app(make_keys_app)
-    await se.request_key("bot@example.org", website="x")
+    se = await make_signup_app(make_keys_app, key_signup_per_email_per_day=1)
+    await se.request_key("dup@example.org")
+    await se.request_key("dup@example.org")  # over the address limit: a `skipped` row
+    await se.run()
 
     body = (await se.env.admin().get(KEY_MAIL)).json()
 
-    assert body["pending"] == 0 and body["failed_24h"] == 0 and body["sent_24h"] == 0
+    assert body["pending"] == 0 and body["failed_24h"] == 0 and body["sent_24h"] == 1
+    assert sorted(r["status"] for r in await request_rows(se.factory)) == ["sent", "skipped"]

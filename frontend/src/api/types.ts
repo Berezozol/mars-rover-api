@@ -488,6 +488,20 @@ export interface KeyInfo {
 }
 
 /** `202` of `POST /keys/requests` and `POST /account/deletion-requests`; same for any address. */
+/** A solved proof-of-work task (`pow` in the body of `/keys/requests` and `/account/deletion-requests`). */
+export interface PowIn {
+  challenge: string;
+  nonce: string;
+}
+
+/** `GET /api/v2/keys/challenge`. */
+export interface ChallengeOut {
+  challenge: string;
+  algorithm: "sha256-leading-zero-bits";
+  difficulty: number;
+  expires_at: string;
+}
+
 export interface MailAccepted {
   status: "accepted";
   mail_delayed: boolean;

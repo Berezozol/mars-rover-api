@@ -10,6 +10,9 @@
 - [radiation.py](radiation.py) and [radiation.mjs](radiation.mjs): daily radiation of Curiosity and the hourly
   dose of one sol (standard library only; Node 18+ for the `.mjs`). Arguments: base URL, `sol_min`, `sol_max`.
 
+- [request_key.py](request_key.py): request an API key in three steps (take a proof-of-work challenge, solve it,
+  send the request with the solution). Standard library only. Arguments: base URL, email.
+
 ## Check your old-API requests: `compat_check.py`
 
 [compat_check.py](compat_check.py) sends typical requests of the archived Mars Rover Photos API

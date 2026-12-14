@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { horizontalOverflow, settle } from "./helpers";
+import { challengeIssuer, invalidChallenge } from "./pow";
 
 // AC-32 (stage 20B): request a key -> link with #token -> "Show my key" -> key -> /keys/manage -> revoke.
 // The API is mocked in the browser (page.route): no mail is sent and no database is touched.
@@ -32,6 +33,7 @@ const json = (route: Route, status: number, body: unknown, headers: Record<strin
 async function mockKeysApi(page: Page): Promise<Mock> {
   const mock: Mock = { requests: [] };
   let keys: KeyInfo[] = [];
+  const issuer = challengeIssuer(); // stage 20: mail requests need a solved challenge
   await page.route("**/api/v2/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -45,7 +47,9 @@ async function mockKeysApi(page: Page): Promise<Mock> {
       key: req.headers()["x-api-key"] ?? null,
     });
     const at = `${method} ${url.pathname}`;
+    if (at === "GET /api/v2/keys/challenge") return json(route, 200, issuer.issue());
     if (at === "POST /api/v2/keys/requests") {
+      if (!issuer.spend(JSON.parse(raw ?? "{}").pow)) return invalidChallenge(route);
       return json(route, 202, { status: "accepted", mail_delayed: false });
     }
     if (at === "POST /api/v2/keys/confirm") {
