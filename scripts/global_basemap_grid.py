@@ -1,0 +1,185 @@
+# ruff: noqa: E501
+"""Global Mars basemap grid (stage 24, spec docs/proposals/global-basemap-a.md, section 6.2).
+
+Pure Python, no third-party imports, so it also runs inside the GDAL container.
+The same formulas are implemented in frontend/src/lib/globalGrid.ts; both are checked against
+tests/fixtures/basemap/global_grid_vectors.json (AC-1, AC-2).
+
+    uv run --no-project python scripts/global_basemap_grid.py vectors [--out PATH]
+
+Formulas (all doubles, evaluated in exactly this order):
+    dlat   = m_per_px / M_PER_DEG
+    H      = BAND_ROWS * dlat                    band height, degrees
+    lat_top = 90 - y * H
+    lat_ref = lat_top - H / 2
+    dlon   = dlat / max(cos(rad(lat_ref)), cos(rad(MAX_REF_LAT)))
+    lon_left = x * TILE_PX * dlon                east longitude 0..360, last column clipped at 360
+Number of band rows at a level is ceil(180 / H) (the last band may reach below -90 degrees;
+its lat_ref can be below -90, where the max() clamps dlon). Columns in a band: ceil(360 / (TILE_PX * dlon)).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+M_PER_DEG = 59274.7  # 1 degree on the sphere R = 3 396 190 m
+TILE_PX = 512
+BAND_ROWS = 512
+MAX_REF_LAT = 80.0
+BASE_M_PER_PX = 24.0
+Z_MAX = 8  # z = 8 -> 24 m, z = 0 -> 6144 m
+EPS = 1e-9
+
+ROOT = Path(__file__).resolve().parent.parent
+VECTORS = ROOT / "tests" / "fixtures" / "basemap" / "global_grid_vectors.json"
+
+
+def m_per_px(z: int) -> float:
+    """Metres per pixel at level z (24 * 2^(8 - z))."""
+    if not 0 <= z <= Z_MAX:
+        raise ValueError(f"z must be 0..{Z_MAX}")
+    return BASE_M_PER_PX * 2 ** (Z_MAX - z)
+
+
+def dlat(z: int) -> float:
+    return m_per_px(z) / M_PER_DEG
+
+
+def band_height(z: int) -> float:
+    return BAND_ROWS * dlat(z)
+
+
+def n_rows(z: int) -> int:
+    return math.ceil(180.0 / band_height(z) - EPS)
+
+
+def lat_top(z: int, y: int) -> float:
+    return 90.0 - y * band_height(z)
+
+
+def lat_ref(z: int, y: int) -> float:
+    return lat_top(z, y) - band_height(z) / 2.0
+
+
+def dlon(z: int, y: int) -> float:
+    c = max(math.cos(math.radians(lat_ref(z, y))), math.cos(math.radians(MAX_REF_LAT)))
+    return dlat(z) / c
+
+
+def tile_width_deg(z: int, y: int) -> float:
+    return TILE_PX * dlon(z, y)
+
+
+def n_cols(z: int, y: int) -> int:
+    return math.ceil(360.0 / tile_width_deg(z, y) - EPS)
+
+
+def lon_left(z: int, y: int, x: int) -> float:
+    return x * TILE_PX * dlon(z, y)
+
+
+def lon_right(z: int, y: int, x: int) -> float:
+    """Right edge of the tile; the last column is clipped at 360."""
+    return min(lon_left(z, y, x) + tile_width_deg(z, y), 360.0)
+
+
+def tile_bounds(z: int, y: int, x: int) -> tuple[float, float, float, float]:
+    """(lon_w, lat_s, lon_e, lat_n) of the full (unclipped in latitude) tile."""
+    top = lat_top(z, y)
+    return lon_left(z, y, x), top - band_height(z), lon_right(z, y, x), top
+
+
+def row_for_lat(z: int, lat: float) -> int:
+    """Band row containing the latitude (clamped to existing rows)."""
+    return min(max(int((90.0 - lat) // band_height(z)), 0), n_rows(z) - 1)
+
+
+def cols_for_lon_range(z: int, y: int, lon_w: float, lon_e: float) -> tuple[int, int]:
+    """Inclusive column range of band y intersecting [lon_w, lon_e] (0..360)."""
+    tw = tile_width_deg(z, y)
+    nc = n_cols(z, y)
+    x0 = max(int(lon_w // tw), 0)
+    x1 = min(int(math.ceil(lon_e / tw - EPS)) - 1, nc - 1)
+    return x0, max(x1, x0)
+
+
+def tile_record(z: int, y: int, x: int) -> dict:
+    return {
+        "z": z,
+        "y": y,
+        "x": x,
+        "m_per_px": m_per_px(z),
+        "lat_top": lat_top(z, y),
+        "lat_ref": lat_ref(z, y),
+        "dlon": dlon(z, y),
+        "lon_left": lon_left(z, y, x),
+        "lon_right": lon_right(z, y, x),
+    }
+
+
+def _row_nearest(z: int, target_lat: float) -> int:
+    return min(range(n_rows(z)), key=lambda y: abs(lat_ref(z, y) - target_lat))
+
+
+def generate_vectors() -> dict:
+    """Reference triples: equator, +-30, +-79.9, +-85, poles; first/middle/last column; several levels."""
+    targets = (0.0, 30.0, -30.0, 79.9, -79.9, 85.0, -85.0, 45.0, -60.0, 89.0, -89.0)
+    seen: set[tuple[int, int, int]] = set()
+    items: list[dict] = []
+
+    def add(z: int, y: int, x: int) -> None:
+        if (z, y, x) in seen or not (0 <= y < n_rows(z)) or not (0 <= x < n_cols(z, y)):
+            return
+        seen.add((z, y, x))
+        items.append(tile_record(z, y, x))
+
+    for z in (0, 2, 4, 6, 7, 8):
+        for t in targets:
+            y = _row_nearest(z, t)
+            nc = n_cols(z, y)
+            for x in (0, nc // 2, nc - 1):
+                add(z, y, x)
+    for z in range(Z_MAX + 1):  # every level: first and last band, first and last column
+        for y in (0, n_rows(z) - 1):
+            for x in (0, n_cols(z, y) - 1):
+                add(z, y, x)
+    items.sort(key=lambda r: (r["z"], r["y"], r["x"]))
+    return {
+        "note": "Generated by scripts/global_basemap_grid.py vectors; do not edit by hand. "
+        "Relative tolerance 1e-12 (use an absolute 1e-9 floor for values near 0).",
+        "grid": {
+            "m_per_deg": M_PER_DEG,
+            "tile_px": TILE_PX,
+            "band_rows": BAND_ROWS,
+            "max_ref_lat": MAX_REF_LAT,
+            "base_m_per_px": BASE_M_PER_PX,
+            "z_max": Z_MAX,
+        },
+        "levels": [
+            {"z": z, "m_per_px": m_per_px(z), "n_rows": n_rows(z)} for z in range(Z_MAX + 1)
+        ],
+        "tiles": items,
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=["vectors", "summary"])
+    ap.add_argument("--out", type=Path, default=VECTORS)
+    a = ap.parse_args()
+    if a.cmd == "vectors":
+        data = generate_vectors()
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        print(f"{len(data['tiles'])} vectors -> {a.out}")
+    else:
+        for z in range(Z_MAX + 1):
+            tot = sum(n_cols(z, y) for y in range(n_rows(z)))
+            print(f"z={z} {m_per_px(z):g} m/px rows={n_rows(z)} tiles={tot}")
+
+
+if __name__ == "__main__":
+    main()
