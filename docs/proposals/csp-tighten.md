@@ -29,7 +29,14 @@
 
 ## 3. Итог обхода (заполняется после AC-3)
 
-—
+Выкладка `7e68dd2` (2026-12-14), оба заголовка на `/` есть. Обход во встроенном браузере (слушатель `securitypolicyviolation`, SPA-переходы): главная, роверы (Perseverance, Curiosity, Spirit, Ingenuity), карта маршрута и «Photos near a point», поиск, статистика, статус, ключи, удаление ключа, `/data`, таймлайн, фото, 404.
+
+- `img-src` с тремя хостами — **0 нарушений** (снимки всех роверов, подложка карты, превью).
+- `style-src 'self'` — **2 источника нарушений:**
+  1. 3D-просмотрщик: `style-src-elem`, `inline`, из `assets/model-viewer-*.js` (вставляет `<style>`);
+  2. `/developers`: в странице один встроенный `<style>` (отдаёт приложение).
+- AC-4: за 15 минут после выкладки записей `reverse_proxy`/`http.log.error` не было — проверить на следующих записях.
+- AC-4 подтверждён 2026-12-15: за 18 ч в `docker compose logs caddy` 131 запись `http.handlers.reverse_proxy` (`aborting with incomplete response`), ни в одной нет `remote_ip`, `client_ip`, `remote_port`; записей `http.log.error` и `handshake error from` — 0.
 
 ## 7. Задания ролям
 
