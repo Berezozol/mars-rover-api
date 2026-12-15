@@ -16,6 +16,7 @@ import respx
 from pydantic import SecretStr
 
 from tests._keysignup import Collector, assert_none_logged, make_signup_app
+from tests.helpers.pow import non_solution
 
 pytestmark = [pytest.mark.api, pytest.mark.usefixtures("migrated_db", "clean_api_keys")]
 
@@ -76,7 +77,10 @@ async def test_ac16_the_flow_of_refusals_and_alerts_leaves_no_secret_in_the_logs
     spent = [bad["challenge"]]
 
     # AC-3: a task that does not fit
-    bad_pow = {"challenge": bad["challenge"], "nonce": SOLVED_NONCE_LIKE}
+    # Guaranteed wrong for this task (a fixed nonce passes once in 2**difficulty runs).
+    wrong_nonce = non_solution(bad["challenge"], bad["difficulty"], start=int(SOLVED_NONCE_LIKE))
+    assert wrong_nonce.startswith(SOLVED_NONCE_LIKE[:15])  # still recognisable in the logs
+    bad_pow = {"challenge": bad["challenge"], "nonce": wrong_nonce}
     assert (await se.request_key(EMAIL, IP_BAD_POW, pow_=bad_pow)).status_code == 400
     # a good request, then the address limit (AC-6)
     assert (await se.request_key(EMAIL, IP_USER)).status_code == 202
@@ -102,6 +106,7 @@ async def test_ac16_the_flow_of_refusals_and_alerts_leaves_no_secret_in_the_logs
         IP_TRAP,
         "198.51.100",
         SOLVED_NONCE_LIKE,
+        wrong_nonce,
         TOKEN,
         *spent,
     )
