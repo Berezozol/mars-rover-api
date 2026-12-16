@@ -17,8 +17,12 @@ const routesFile = (): Plugin => ({
   },
 });
 
-// Dev only: serves /tiles/* from the locally built basemap when it exists (else 404).
-const tilesDir = resolve(__dirname, "../data/basemap/out/tiles");
+// Dev only: serves /tiles/* from the locally built basemaps when they exist (else 404): the rover
+// layers and, as a second root, the global layer `mars`.
+const tileRoots = [
+  resolve(__dirname, "../data/basemap/out/tiles"),
+  resolve(__dirname, "../data/basemap/global/out/tiles"),
+];
 const devTiles = (): Plugin => ({
   name: "sol-index-dev-tiles",
   apply: "serve",
@@ -32,12 +36,17 @@ const devTiles = (): Plugin => ({
         res.statusCode = 400;
         return res.end();
       }
-      const file = resolve(tilesDir, rel);
-      if (!rel || (!file.startsWith(tilesDir + "\\") && !file.startsWith(tilesDir + "/"))) {
-        res.statusCode = 404;
-        return res.end();
-      }
-      if (!existsSync(file) || !statSync(file).isFile()) {
+      const file = rel
+        ? tileRoots
+            .map((root) => ({ root, file: resolve(root, rel) }))
+            .find(
+              (c) =>
+                (c.file.startsWith(c.root + "\\") || c.file.startsWith(c.root + "/")) &&
+                existsSync(c.file) &&
+                statSync(c.file).isFile(),
+            )?.file
+        : undefined;
+      if (!file) {
         res.statusCode = 404;
         return res.end();
       }

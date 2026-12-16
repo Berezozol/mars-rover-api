@@ -10,7 +10,8 @@
 # Test an alert: HOSTCHECK_TEST=1 host-check.sh   (reports a fake problem, then clears it)
 #   or lower a threshold for one run: DISK_WARN_PCT=1 host-check.sh
 # Thresholds (environment): DISK_WARN_PCT (85), MEM_AVAIL_MIN_PCT (10),
-#   TILES_MAX_MB (4096, size of /srv/mars/tiles: basemap versions, README "Basemap tiles"),
+#   TILES_MAX_MB (40960, size of /srv/mars/tiles from tiles/.size_mb, written by publish-tiles.sh;
+#   README "Basemap tiles" and "Global basemap"), INODE_FREE_MIN_PCT (50, free inodes of the tiles volume),
 #   (also: any file in /srv/mars/incoming older than 24 h raises an alert),
 #   UMAMI_DB_WARN_GB (5) and UMAMI_DB_STOP_GB (10): size of the database `umami` (environment or
 #   .env; above the second Umami is stopped, README section 12),
@@ -23,7 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DISK_WARN_PCT="${DISK_WARN_PCT:-85}"
 MEM_AVAIL_MIN_PCT="${MEM_AVAIL_MIN_PCT:-10}"
-TILES_MAX_MB="${TILES_MAX_MB:-4096}"  # two versions of ~0.7 GB live side by side until prune, plus headroom
+TILES_MAX_MB="${TILES_MAX_MB:-40960}"  # two versions of the global layer "mars" (~16 GB each) + rovers + headroom
+INODE_FREE_MIN_PCT="${INODE_FREE_MIN_PCT:-50}"  # ~690 thousand files per global version
 BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-192}"  # 8 days: backups are weekly
 BACKUP_PULL_MAX_AGE_HOURS="${BACKUP_PULL_MAX_AGE_HOURS:-216}"  # 9 days
 PUBLIC_HOST="${PUBLIC_HOST:-api.solindex.net}"
@@ -47,16 +49,46 @@ fi
 
 # Basemap tiles share the root filesystem: a forgotten old version (publish-tiles.sh --prune)
 # would eat the disk quietly.
-if [[ -d "$MARS_DIR/tiles" ]]; then
-  tiles_mb="$(du -sm "$MARS_DIR/tiles" 2>/dev/null | cut -f1)"
+# The size is NOT measured here: du over ~1 million files would eat the 2-minute budget of the
+# unit and take the other checks with it. publish-tiles.sh writes tiles/.size_mb after every
+# publish; a refresh with du runs once a day AFTER the alert logic (EXIT trap, `timeout`), so
+# a manual rm or a failed publish shows up with a delay of at most a day.
+SIZE_FILE="$MARS_DIR/tiles/.size_mb"
+if [[ -f "$SIZE_FILE" ]]; then
+  tiles_mb="$(head -c 20 "$SIZE_FILE" | tr -dc '0-9')"
   if [[ -n "$tiles_mb" ]] && (( 10#$tiles_mb > 10#$TILES_MAX_MB )); then
     add "tiles: ${tiles_mb} MB in $MARS_DIR/tiles (limit ${TILES_MAX_MB} MB): prune old versions"
   fi
 fi
+refresh_tiles_size() {
+  [[ -d "$MARS_DIR/tiles" ]] || return 0
+  [[ -z "$(find "$STATE_DIR/tiles-du" -mmin -1440 2>/dev/null)" ]] || return 0
+  touch "$STATE_DIR/tiles-du"   # first: a du that times out is not retried every 5 minutes
+  local mb
+  mb="$(timeout 90 nice -n 19 du -sm "$MARS_DIR/tiles" 2>/dev/null | cut -f1)"
+  if [[ "$mb" =~ ^[0-9]+$ ]]; then
+    echo "$mb" >"$SIZE_FILE.new.$$" 2>/dev/null && mv -f "$SIZE_FILE.new.$$" "$SIZE_FILE" 2>/dev/null
+  fi
+  rm -f "$SIZE_FILE.new.$$" 2>/dev/null
+  return 0
+}
+trap refresh_tiles_size EXIT
+
+# Inodes: one global version is ~690 thousand files; the volume must stay at least half free.
+if [[ -d "$MARS_DIR/tiles" ]]; then
+  read -r i_avail i_total < <(df --output=iavail,itotal "$MARS_DIR/tiles" 2>/dev/null | tail -n 1) || true
+  if [[ "${i_avail:-}" =~ ^[0-9]+$ && "${i_total:-}" =~ ^[0-9]+$ ]] && (( i_total > 0 )); then
+    i_free_pct=$(( i_avail * 100 / i_total ))
+    if (( i_free_pct < 10#$INODE_FREE_MIN_PCT )); then
+      add "inodes: only ${i_free_pct}% free on the volume of $MARS_DIR/tiles (limit ${INODE_FREE_MIN_PCT}%): prune old versions"
+    fi
+  fi
+fi
 # Uploaded archives are deleted by publish-tiles.sh after success; one left for over a day
-# (failed or forgotten publish) holds up to hundreds of MB.
+# (failed or forgotten publish) holds up to hundreds of MB. -cmin, not -mmin: rsync -a/-t keeps
+# the modification time of the source, the change time is when the file arrived.
 if [[ -d "$MARS_DIR/incoming" ]]; then
-  stale="$(find "$MARS_DIR/incoming" -maxdepth 1 -type f -mmin +1440 2>/dev/null | head -n 1)"
+  stale="$(find "$MARS_DIR/incoming" -maxdepth 1 -type f -cmin +1440 2>/dev/null | head -n 1)"
   if [[ -n "$stale" ]]; then
     incoming_mb="$(du -sm "$MARS_DIR/incoming" 2>/dev/null | cut -f1)"
     add "incoming: ${incoming_mb} MB in $MARS_DIR/incoming, older than a day (e.g. ${stale##*/}): publish or delete"

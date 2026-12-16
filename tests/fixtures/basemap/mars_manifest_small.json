@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "layer": "mars",
+  "base": "v3/mars",
+  "built": "2027-01-10",
+  "tile_px": 512,
+  "ext": "webp",
+  "grid": {"m_per_deg": 59274.7, "origin": {"lon": 0, "lat": 90}, "band_rows": 512, "max_ref_lat": 80},
+  "levels": [
+    {"z": 0, "m_per_px": 6144, "rows": {"0": [[0, 3]], "1": [[0, 6]], "2": [[0, 1], [3, 4]], "3": [[0, 1]]}},
+    {"z": 8, "m_per_px": 24, "rows": {"289": [[0, 100], [103, 1504]], "290": [[5, 5]]}}
+  ],
+  "credit": [
+    {"text": "CTX mosaic (24 m): NASA/JPL-Caltech/MSSS; Robbins et al. 2023, USGS Astrogeology Science Center", "lat": [-30, 30], "max_m_per_px": 48},
+    {"text": "THEMIS Day IR (100 m): NASA/JPL-Caltech/Arizona State University", "lat": [-90, 90], "min_m_per_px": 96}
+  ]
+}

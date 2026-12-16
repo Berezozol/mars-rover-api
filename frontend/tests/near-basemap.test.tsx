@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import type { Traverse, Waypoint } from "../src/api/types";
 import { curiosity, mockApi, page, perseverance, photo, spirit } from "./helpers";
-import { CREDIT, makeManifest } from "./fixtures/basemap/manifest";
+import { CREDIT_BODY, makeManifest } from "./fixtures/basemap/manifest";
 
 // docs/proposals/near-map-basemap.md: AC-1..AC-7 (component layer) for the mode "Photos near a point". Written from
 // the specification. jsdom has no layout: the map is 600 x 440 (the fallback of NearView). map.css is not loaded by the
@@ -187,7 +187,7 @@ describe("near-basemap AC-2 the switch, shared with the route map", () => {
 
     fireEvent.click(toggle());
     await waitForTiles();
-    expect((await screen.findByTestId("basemap-credit")).textContent).toContain(CREDIT);
+    expect((await screen.findByTestId("basemap-credit")).textContent).toContain(CREDIT_BODY);
     expect(localStorage.getItem(KEY)).not.toBe("off");
   });
 
@@ -292,11 +292,10 @@ describe("near-basemap AC-2 the switch, shared with the route map", () => {
 });
 
 describe("near-basemap AC-3 the credit is plain text under the map", () => {
-  it("near-basemap AC-3 a <p data-testid=basemap-credit> outside the svg and the map area; no button, no aria-expanded, not in the Tab order", async () => {
+  it("near-basemap AC-3 a data-testid=basemap-credit block outside the svg and the map area; no button, no aria-expanded, not in the Tab order", async () => {
     await ready();
     const credit = screen.getByTestId("basemap-credit");
-    expect(credit.tagName).toBe("P");
-    expect(credit.textContent).toContain(CREDIT);
+    expect(credit.textContent).toContain(CREDIT_BODY);
     expect(credit.closest("svg")).toBeNull();
     expect(credit.closest(".mp-wrap")).toBeNull();
     expect(canvas().contains(credit)).toBe(false);
@@ -304,7 +303,7 @@ describe("near-basemap AC-3 the credit is plain text under the map", () => {
     expect(credit.hasAttribute("tabindex")).toBe(false);
     expect(credit.closest("button")).toBeNull();
     expect(credit.querySelectorAll("button, a, input, [tabindex]")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: new RegExp(CREDIT.slice(0, 20)) })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(CREDIT_BODY.slice(0, 20)) })).toBeNull();
     // under the map area, in the map card
     expect(before(canvas(), credit)).toBe(true);
     expect(credit.closest(".mp-card")).toBe(canvas().closest(".mp-card"));

@@ -5,7 +5,7 @@ import { App } from "../src/App";
 import { fitView, prepare, project } from "../src/lib/mapgeo";
 import type { Traverse, Waypoint } from "../src/api/types";
 import { curiosity, mockApi, perseverance, spirit } from "./helpers";
-import { CREDIT, makeManifest } from "./fixtures/basemap/manifest";
+import { CREDIT_BODY, makeManifest } from "./fixtures/basemap/manifest";
 
 // docs/proposals/route-map-basemap-polish.md: AC-1, AC-4, AC-5, AC-7, AC-9 (component layer). Written from the
 // specification. jsdom has no layout: the map is 600 x 440 (RouteMap's fallback). map.css is not loaded by
@@ -87,13 +87,12 @@ const settle = async () => {
 beforeEach(() => localStorage.clear());
 
 describe("AC-1 the credit is plain text under the map", () => {
-  it("AC-1 a <p data-testid=basemap-credit> outside the svg and the map area, before the legend; no button, no aria-expanded, not in the Tab order", async () => {
+  it("AC-1 a data-testid=basemap-credit block outside the svg and the map area, before the legend; no button, no aria-expanded, not in the Tab order", async () => {
     openMap();
     await waitForTiles();
     const credit = screen.getByTestId("basemap-credit");
-    expect(credit.tagName).toBe("P");
     expect(credit.classList.contains("basemap-credit")).toBe(true);
-    expect(credit.textContent).toContain(CREDIT);
+    expect(credit.textContent).toContain(CREDIT_BODY);
     expect(credit.closest("svg")).toBeNull();
     expect(credit.closest(".mp-wrap")).toBeNull();
     expect(canvas().contains(credit)).toBe(false);
@@ -101,14 +100,15 @@ describe("AC-1 the credit is plain text under the map", () => {
     expect(credit.hasAttribute("tabindex")).toBe(false);
     expect(credit.closest("button")).toBeNull();
     expect(credit.querySelectorAll("button, a, input, [tabindex]")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: new RegExp(CREDIT.slice(0, 20)) })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(CREDIT_BODY.slice(0, 20)) })).toBeNull();
     // below the map area and above the legend line
     expect(
       canvas().compareDocumentPosition(credit) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const legend = document.querySelector(".mp-legend-foot")!;
     expect(legend).not.toBeNull();
-    expect(credit.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // AC-28: the legend with the Basemap checkbox stands above the credit
+    expect(legend.compareDocumentPosition(credit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("AC-1 a click on the credit does nothing (no state to toggle)", async () => {
@@ -130,7 +130,7 @@ describe("AC-4 the credit follows the basemap switch", () => {
     fireEvent.click(toggle());
     await waitFor(() => expect(screen.queryByTestId("basemap-credit")).toBeNull());
     fireEvent.click(toggle());
-    expect((await screen.findByTestId("basemap-credit")).textContent).toContain(CREDIT);
+    expect((await screen.findByTestId("basemap-credit")).textContent).toContain(CREDIT_BODY);
   });
 
   it("AC-4 stored 'off' from the start: no credit", async () => {

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { CREDIT, makeManifest, tileFileFor } from "../tests/fixtures/basemap/manifest";
+import { CREDIT_BODY, makeManifest, tileFileFor } from "../tests/fixtures/basemap/manifest";
+import { farAwayManifest } from "../tests/fixtures/basemap/global";
 import { horizontalOverflow } from "./helpers";
 import {
   isMobile,
@@ -47,6 +48,15 @@ async function setup(page: Page, rover: Rover, manifest = true) {
     (url) => url.pathname.startsWith("/tiles/"),
     async (route: Route) => {
       const path = new URL(route.request().url()).pathname;
+      // The global layer (stage 24) is asked for by the maps; here it holds no tile near the route (and is absent when the rover has no description).
+      if (path === "/tiles/mars.json") {
+        if (!manifest) return route.fulfill({ status: 404, body: "Not found" });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(farAwayManifest()),
+        });
+      }
       if (path === `/tiles/${rover}.json`) {
         if (!manifest) return route.fulfill({ status: 404, body: "Not found" });
         return route.fulfill({
@@ -240,7 +250,7 @@ test.describe("near-basemap AC-3 the credit is plain text and fits the page", ()
       await openNear(page, rover);
       const credit = page.getByTestId("basemap-credit");
       await expect(credit).toBeVisible();
-      expect(((await credit.textContent()) ?? "").trim()).toContain(CREDIT);
+      expect(((await credit.textContent()) ?? "").trim()).toContain(CREDIT_BODY);
       const m = await credit.evaluate((e) => {
         const cs = getComputedStyle(e);
         const r = e.getBoundingClientRect();
@@ -261,7 +271,6 @@ test.describe("near-basemap AC-3 the credit is plain text and fits the page", ()
           innerWidth: window.innerWidth,
         };
       });
-      expect(m.tag).toBe("P");
       expect(m.inSvg).toBe(false);
       expect(m.inButton).toBe(false);
       expect(m.focusable).toBe(0);

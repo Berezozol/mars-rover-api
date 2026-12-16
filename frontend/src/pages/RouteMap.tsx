@@ -9,7 +9,7 @@ import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
 import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
-import { chooseLevel } from "../lib/basemap";
+import { loadedCredits, planBasemap } from "../lib/basemap";
 import { fmt } from "../lib/format";
 import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
 import {
@@ -364,9 +364,16 @@ function RouteMapView({
     showSamples ? (groupAt.get(stopKey(w.sol, w.site, w.drive))?.items ?? []) : [];
 
   // Orbital basemap: loaded after the route is on screen; any failure leaves the plain map.
-  const { basemap, basemapOn, showBasemap, setBasemapOn, brokenTiles, onBrokenTile } = useBasemap(
-    rover.id,
-  );
+  const {
+    basemap,
+    globalMap,
+    hasBasemap,
+    basemapOn,
+    showBasemap,
+    setBasemapOn,
+    brokenTiles,
+    onBrokenTile,
+  } = useBasemap(rover.id);
 
   useRestoreScroll(true);
   const askedSol = intParam(q.get("sol"));
@@ -640,6 +647,8 @@ function RouteMapView({
         : "",
     [hasRange, inRange, view, kx],
   );
+  const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  const plan = showBasemap ? planBasemap(basemap, globalMap, view, kx, dpr) : null;
   const grid = useMemo(() => {
     const step = niceStep(view.ppu, kx, 90);
     const dec = Math.max(0, Math.ceil(-Math.log10(step)));
@@ -836,14 +845,11 @@ function RouteMapView({
                   if (!drag.current) setHover(null);
                 }}
               >
-                {showBasemap && basemap && (
+                {plan && (
                   <BasemapLayer
+                    plan={plan}
                     basemap={basemap}
-                    z={chooseLevel(
-                      basemap,
-                      view.ppu,
-                      typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
-                    )}
+                    globalMap={globalMap}
                     view={view}
                     kx={kx}
                     broken={brokenTiles}
@@ -990,9 +996,8 @@ function RouteMapView({
                 </Link>
               </div>
             )}
-            {showBasemap && basemap && <BasemapCredit credit={basemap.credit} />}
             <div class="mp-legend mp-legend-foot" role="group" aria-label="Legend">
-              {basemap && (
+              {hasBasemap && (
                 <label class="tgl">
                   <input
                     type="checkbox"
@@ -1044,6 +1049,7 @@ function RouteMapView({
                 </span>
               )}
             </div>
+            {showBasemap && <BasemapCredit credit={loadedCredits(basemap, globalMap)} />}
             <div class="mp-foot">
               <span id="mp-live" aria-live="polite">
                 {live || " "}

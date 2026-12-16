@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ApiError, api, requestLine, searchPhotos } from "../api/client";
 import { describeError } from "../api/errors";
 import type { Camera, PhotoPage, Rover } from "../api/types";
-import { chooseLevel } from "../lib/basemap";
+import { loadedCredits, planBasemap } from "../lib/basemap";
 import { fmt } from "../lib/format";
 import { useAsync } from "../lib/hooks";
 import { useBasemap } from "../lib/useBasemap";
@@ -161,9 +161,16 @@ export function NearView({ rover, data, near }: Props) {
 
   // Ctrl/Cmd + wheel always zooms; a plain wheel zooms once the map is active (a click, a tap or the keyboard).
   const active = useMapWheel(mapRef, setView, lowZoom);
-  const { basemap, basemapOn, showBasemap, setBasemapOn, brokenTiles, onBrokenTile } = useBasemap(
-    rover.id,
-  );
+  const {
+    basemap,
+    globalMap,
+    hasBasemap,
+    basemapOn,
+    showBasemap,
+    setBasemapOn,
+    brokenTiles,
+    onBrokenTile,
+  } = useBasemap(rover.id);
 
   const zoomBy = (f: number) => {
     const v = viewRef.current;
@@ -355,6 +362,8 @@ export function NearView({ rover, data, near }: Props) {
         : "",
     [point, inside, view, kx],
   );
+  const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  const plan = showBasemap ? planBasemap(basemap, globalMap, view, kx, dpr) : null;
   const grid = useMemo(() => {
     const step = niceStep(view.ppu, kx, 90);
     const dec = Math.max(0, Math.ceil(-Math.log10(step)));
@@ -468,17 +477,6 @@ export function NearView({ rover, data, near }: Props) {
               Zoom to circle
             </button>
             <div class="mp-legend" role="group" aria-label="Legend">
-              {basemap && (
-                <label class="tgl">
-                  <input
-                    type="checkbox"
-                    data-testid="basemap-toggle"
-                    checked={basemapOn}
-                    onChange={(e) => setBasemapOn(e.currentTarget.checked)}
-                  />{" "}
-                  Basemap
-                </label>
-              )}
               <span>
                 <i class="lg-route" />
                 Route
@@ -526,14 +524,11 @@ export function NearView({ rover, data, near }: Props) {
                 if (!drag.current) setHover(null);
               }}
             >
-              {showBasemap && basemap && (
+              {plan && (
                 <BasemapLayer
+                  plan={plan}
                   basemap={basemap}
-                  z={chooseLevel(
-                    basemap,
-                    view.ppu,
-                    typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
-                  )}
+                  globalMap={globalMap}
                   view={view}
                   kx={kx}
                   broken={brokenTiles}
@@ -631,7 +626,22 @@ export function NearView({ rover, data, near }: Props) {
               </div>
             )}
           </div>
-          {showBasemap && basemap && <BasemapCredit credit={basemap.credit} />}
+          {hasBasemap && (
+            <div class="mp-legend mp-legend-foot" role="group" aria-label="Basemap">
+              {hasBasemap && (
+                <label class="tgl">
+                  <input
+                    type="checkbox"
+                    data-testid="basemap-toggle"
+                    checked={basemapOn}
+                    onChange={(e) => setBasemapOn(e.currentTarget.checked)}
+                  />{" "}
+                  Basemap
+                </label>
+              )}
+            </div>
+          )}
+          {showBasemap && <BasemapCredit credit={loadedCredits(basemap, globalMap)} />}
           <div class="mp-foot">
             <span id="near-live" aria-live="polite">
               {live ||

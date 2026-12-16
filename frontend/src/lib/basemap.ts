@@ -1,5 +1,15 @@
 // Orbital-imagery basemap under the route map: layer description (manifest), level choice and
 // the tiles that cover a view. Pure functions; tiles are static files of our own host (`/tiles/`).
+import {
+  bandHeight,
+  mPerPx as gridMPerPx,
+  nCols,
+  nRows,
+  tileWidthDeg,
+  TILE_PX,
+  Z_MAX,
+  type GridParams,
+} from "./globalGrid";
 import type { View } from "./mapgeo";
 
 export interface BasemapLevel {
@@ -35,6 +45,7 @@ const M_PER_DEG = 59274; // metres per degree of latitude on Mars
 const MAX_SPAN = 10_000; // widest row range, and the highest row index is 10x that
 const MAX_TILES_TOTAL = 100_000;
 const MAX_ITER = 200; // tiles per axis scanned for one view
+const WINDOW = 32; // global layer: tiles per axis around the view centre that are ever listed
 const BASE_RE = /^v[0-9]+\/[a-z]+$/;
 const ABSOLUTE_RE = /^\s*([a-z][a-z0-9+.-]*:)?\/\//i;
 
@@ -120,6 +131,7 @@ export function visibleTiles(
   view: View,
   kx: number,
   margin = 64,
+  maxTiles = MAX_TILES,
 ): TileRef[] {
   const lv = levelOf(m, z);
   if (!lv) return [];
@@ -146,12 +158,12 @@ export function visibleTiles(
       for (let x = xs; x <= xe; x++) out.push({ z, x, y });
     }
   }
-  if (out.length <= MAX_TILES) return out;
+  if (out.length <= maxTiles) return out;
   // Absurd zoom-out: keep the tiles nearest to the view centre.
   const mx = (x0 + x1) / 2;
   const my = (y0 + y1) / 2;
   const d = (t: TileRef) => (t.x - mx) ** 2 + (t.y - my) ** 2;
-  return out.sort((a, b) => d(a) - d(b)).slice(0, MAX_TILES);
+  return out.sort((a, b) => d(a) - d(b)).slice(0, maxTiles);
 }
 
 /** Corners of a tile in degrees: west/east longitude, north/south latitude. */
@@ -179,4 +191,279 @@ export async function loadBasemap(rover: string, signal?: AbortSignal): Promise<
   } catch {
     return null;
   }
+}
+
+// ---------- global layer `mars` (stage 24): format 2, one planet-wide grid ----------
+
+export interface GlobalLevel {
+  z: number;
+  m_per_px: number;
+  /** Band row `y` -> inclusive column ranges `[x_from, x_to]` of existing tiles. */
+  rows: Record<string, [number, number][]>;
+}
+
+export interface GlobalCredit {
+  text: string;
+  /** Latitude range `[south, north]` the text applies to (the whole planet when omitted). */
+  lat: [number, number];
+  min_m_per_px?: number;
+  max_m_per_px?: number;
+}
+
+export interface GlobalBasemap {
+  layer: "mars";
+  base: string;
+  grid: GridParams;
+  levels: GlobalLevel[];
+  credit: GlobalCredit[];
+}
+
+/** Limits for a description we do not control. */
+export const MAX_GLOBAL_RANGES = 200_000;
+/** Largest description text accepted by the loader (the published one is under 2 MB). */
+export const MAX_GLOBAL_BYTES = 2 * 1024 * 1024;
+const MAX_GLOBAL_CREDITS = 8;
+/** Underlay (two levels coarser) draws few tiles: it only fills while the fine ones load. */
+export const UNDER_MAX_TILES = 16;
+const GLOBAL_BASE_RE = /^v[0-9]+\/mars$/;
+
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+
+/** Validate the `mars` layer description; any deviation returns null (no global layer). */
+export function parseGlobalManifest(json: unknown): GlobalBasemap | null {
+  if (!isObj(json)) return null;
+  const { format, layer, base, tile_px, ext, grid, levels, credit } = json;
+  if (format !== 2 || layer !== "mars" || tile_px !== TILE_PX || ext !== "webp") return null;
+  if (typeof base !== "string" || !GLOBAL_BASE_RE.test(base)) return null;
+  if (!isObj(grid) || !isObj(grid.origin)) return null;
+  if (!isNum(grid.m_per_deg) || grid.m_per_deg < 50_000 || grid.m_per_deg > 70_000) return null;
+  if (grid.band_rows !== TILE_PX) return null;
+  if (!isNum(grid.max_ref_lat) || grid.max_ref_lat <= 0 || grid.max_ref_lat >= 90) return null;
+  if (grid.origin.lon !== 0 || grid.origin.lat !== 90) return null;
+  const g: GridParams = {
+    mPerDeg: grid.m_per_deg,
+    bandRows: grid.band_rows,
+    maxRefLat: grid.max_ref_lat,
+  };
+  if (!Array.isArray(levels) || levels.length === 0) return null;
+  if (!Array.isArray(credit) || credit.length === 0 || credit.length > MAX_GLOBAL_CREDITS) {
+    return null;
+  }
+  const outCredit: GlobalCredit[] = [];
+  for (const c of credit) {
+    if (!isObj(c) || typeof c.text !== "string" || c.text.trim() === "") return null;
+    if (ABSOLUTE_RE.test(c.text)) return null;
+    let lat: [number, number] = [-90, 90];
+    if (c.lat !== undefined) {
+      if (!Array.isArray(c.lat) || c.lat.length !== 2) return null;
+      const [a, b] = c.lat as unknown[];
+      if (!isNum(a) || !isNum(b)) return null;
+      lat = [Math.min(a, b), Math.max(a, b)];
+    }
+    const entry: GlobalCredit = { text: c.text.trim(), lat };
+    for (const k of ["min_m_per_px", "max_m_per_px"] as const) {
+      if (c[k] === undefined) continue;
+      if (!isNum(c[k]) || c[k] <= 0) return null;
+      entry[k] = c[k];
+    }
+    outCredit.push(entry);
+  }
+  const out: GlobalLevel[] = [];
+  const seen = new Set<number>();
+  let ranges = 0;
+  for (const l of levels) {
+    if (!isObj(l) || !isInt(l.z) || l.z < 0 || l.z > Z_MAX || seen.has(l.z)) return null;
+    seen.add(l.z);
+    if (!isNum(l.m_per_px) || Math.abs(l.m_per_px / gridMPerPx(l.z) - 1) > 1e-9) return null;
+    if (!isObj(l.rows)) return null;
+    const rowsN = nRows(l.z, g);
+    const rows: GlobalLevel["rows"] = {};
+    for (const [y, rs] of Object.entries(l.rows)) {
+      if (!/^\d+$/.test(y) || !Array.isArray(rs) || Number(y) >= rowsN) return null;
+      const cols = nCols(l.z, Number(y), g);
+      const list: [number, number][] = [];
+      for (const r of rs) {
+        if (!Array.isArray(r) || r.length !== 2 || !isInt(r[0]) || !isInt(r[1])) return null;
+        if (r[0] < 0 || r[0] > r[1] || r[1] >= cols) return null;
+        if (++ranges > MAX_GLOBAL_RANGES) return null;
+        list.push([r[0], r[1]]);
+      }
+      rows[y] = list;
+    }
+    out.push({ z: l.z, m_per_px: l.m_per_px, rows });
+  }
+  out.sort((a, b) => a.z - b.z);
+  return { layer: "mars", base, grid: g, levels: out, credit: outCredit };
+}
+
+export const globalLevelOf = (m: GlobalBasemap, z: number): GlobalLevel | undefined =>
+  m.levels.find((l) => l.z === z);
+
+/** Same rule as `chooseLevel`: the coarsest level whose pixel is at most 1.5 screen pixels. */
+export function chooseGlobalLevel(m: GlobalBasemap, ppu: number, dpr: number): number {
+  const step = 1 / (ppu * Math.min(Math.max(dpr, 1), 2));
+  let best: GlobalLevel | null = null;
+  for (const l of m.levels) {
+    const d = l.m_per_px / m.grid.mPerDeg;
+    if (d <= 1.5 * step && (!best || l.m_per_px > best.m_per_px)) best = l;
+  }
+  if (best) return best.z;
+  return m.levels.reduce((a, l) => (l.m_per_px < a.m_per_px ? l : a)).z;
+}
+
+function tilesOfLevel(
+  m: GlobalBasemap,
+  lv: GlobalLevel,
+  view: View,
+  kx: number,
+  margin: number,
+  maxTiles: number,
+): TileRef[] {
+  const { W, H, ppu, cx, cy } = view;
+  const g = m.grid;
+  const lonMin = ((-margin - W / 2) / ppu + cx) / kx;
+  const lonMax = ((W + margin - W / 2) / ppu + cx) / kx;
+  const latMax = -((-margin - H / 2) / ppu + cy);
+  const latMin = -((H + margin - H / 2) / ppu + cy);
+  if (![lonMin, lonMax, latMax, latMin].every(Number.isFinite)) return [];
+  const bh = bandHeight(lv.z, g);
+  const last = nRows(lv.z, g) - 1;
+  const cLon = (lonMin + lonMax) / 2;
+  const cLat = (latMin + latMax) / 2;
+  // An absurdly wide view is cut to a window around its centre before any tile is listed.
+  const yc = Math.floor((90 - cLat) / bh);
+  const y0 = Math.max(Math.floor((90 - latMax) / bh), yc - WINDOW, 0);
+  const y1 = Math.min(Math.floor((90 - latMin) / bh), yc + WINDOW, last);
+  const found: { t: TileRef; d: number }[] = [];
+  for (let y = y0; y <= y1; y++) {
+    const ranges = lv.rows[String(y)];
+    if (!ranges) continue;
+    const tw = tileWidthDeg(lv.z, y, g);
+    const xc = Math.floor(cLon / tw);
+    const x0 = Math.max(Math.floor(lonMin / tw), xc - WINDOW);
+    const x1 = Math.min(Math.floor(lonMax / tw), xc + WINDOW);
+    for (const [a, b] of ranges) {
+      const xe = Math.min(b, x1);
+      for (let x = Math.max(a, x0); x <= xe; x++) {
+        // Distance of the tile centre from the view centre, in tiles.
+        found.push({ t: { z: lv.z, x, y }, d: (x - xc) ** 2 + (y - yc) ** 2 });
+      }
+    }
+  }
+  if (found.length > maxTiles) {
+    found.sort((p, q) => p.d - q.d);
+    found.length = maxTiles;
+  }
+  return found.map((f) => f.t);
+}
+
+/**
+ * Tiles to draw for level `z` over the view widened by `margin` px. Where the level has no tile
+ * in the view (e.g. latitudes beyond the 24 m belt) the nearest coarser level that has some is used
+ * instead, so nothing is requested for tiles that do not exist. Each tile carries its own `z`.
+ */
+export function visibleGlobalTiles(
+  m: GlobalBasemap,
+  z: number,
+  view: View,
+  kx: number,
+  margin = 64,
+  maxTiles = MAX_TILES,
+): TileRef[] {
+  const lower = m.levels.filter((l) => l.z <= z).sort((a, b) => b.z - a.z);
+  for (const lv of lower) {
+    const t = tilesOfLevel(m, lv, view, kx, margin, maxTiles);
+    if (t.length > 0) return t;
+  }
+  return [];
+}
+
+export const globalTileHref = (m: GlobalBasemap, z: number, x: number, y: number): string =>
+  `/tiles/${m.base}/${z}/${x}/${y}.webp`;
+
+/** Credits of the global layer that apply to the shown levels `zs` and the latitudes of the view. */
+export function globalCredits(m: GlobalBasemap, view: View, zs: readonly number[]): string[] {
+  if (zs.length === 0) return [];
+  const { H, ppu, cy } = view;
+  const latMax = -((0 - H / 2) / ppu + cy);
+  const latMin = -((H - H / 2) / ppu + cy);
+  const mpps = zs.map(gridMPerPx);
+  // A credit applies while the view crosses its latitude band and, if it sets a scale range, a shown level is in it.
+  return m.credit
+    .filter(
+      (c) =>
+        c.lat[0] <= latMax &&
+        c.lat[1] >= latMin &&
+        mpps.some((v) => v >= (c.min_m_per_px ?? 0) && v <= (c.max_m_per_px ?? Infinity)),
+    )
+    .map((c) => c.text);
+}
+
+/** Fetch and validate `mars.json`; every failure (404, network, bad or huge JSON) is null. */
+export async function loadGlobalBasemap(signal?: AbortSignal): Promise<GlobalBasemap | null> {
+  try {
+    const res = await fetch("/tiles/mars.json", { signal });
+    if (!res.ok) return null;
+    const declared = Number(res.headers.get("content-length"));
+    if (declared > MAX_GLOBAL_BYTES) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_GLOBAL_BYTES) return null;
+    return parseGlobalManifest(JSON.parse(new TextDecoder().decode(buf)));
+  } catch {
+    return null;
+  }
+}
+
+// ---------- both layers of a map: what is drawn and which credit lines go with it ----------
+
+export interface BasemapPlan {
+  /** Sublayers of `mars`, bottom first (the coarse underlay, then the chosen level). */
+  mars: TileRef[][];
+  /** Sublayers of the rover layer, bottom first. */
+  rover: TileRef[][];
+  /** Credit lines of the layers whose tiles are on screen, rover first. */
+  credits: string[];
+}
+
+/** Credit lines of every loaded layer description (rover first, then `mars`), independent of the view. */
+export function loadedCredits(rover: Basemap | null, globalMap: GlobalBasemap | null): string[] {
+  return [
+    ...(rover ? [rover.credit] : []),
+    ...(globalMap ? globalMap.credit.map((c) => c.text) : []),
+  ];
+}
+
+/** The tiles of both layers for a view; `mars` goes under the rover layer. */
+export function planBasemap(
+  rover: Basemap | null,
+  globalMap: GlobalBasemap | null,
+  view: View,
+  kx: number,
+  dpr: number,
+): BasemapPlan {
+  const plan: BasemapPlan = { mars: [], rover: [], credits: [] };
+  if (rover) {
+    const z = chooseLevel(rover, view.ppu, dpr);
+    if (levelOf(rover, z - 2))
+      plan.rover.push(visibleTiles(rover, z - 2, view, kx, 64, UNDER_MAX_TILES));
+    plan.rover.push(visibleTiles(rover, z, view, kx));
+  }
+  let marsTop: TileRef[] = [];
+  if (globalMap) {
+    const z = chooseGlobalLevel(globalMap, view.ppu, dpr);
+    marsTop = visibleGlobalTiles(globalMap, z, view, kx);
+    const shown = new Set(marsTop.map((t) => `${t.z}/${t.x}/${t.y}`));
+    const under = z >= 2 ? visibleGlobalTiles(globalMap, z - 2, view, kx, 64, UNDER_MAX_TILES) : [];
+    plan.mars.push(
+      under.filter((t) => !shown.has(`${t.z}/${t.x}/${t.y}`)),
+      marsTop,
+    );
+  }
+  // Without the global layer the rover credit is always shown (as before).
+  if (rover && (!globalMap || plan.rover.some((l) => l.length > 0)))
+    plan.credits.push(rover.credit);
+  if (globalMap && marsTop.length > 0) {
+    plan.credits.push(...globalCredits(globalMap, view, [...new Set(marsTop.map((t) => t.z))]));
+  }
+  return plan;
 }

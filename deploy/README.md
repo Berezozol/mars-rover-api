@@ -644,14 +644,22 @@ C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "sha256sum /srv/mars
 
 Run `publish-tiles.sh v2` only when the two values are equal (case aside).
 
-**Cleanup.** `publish-tiles.sh v<N> --prune` removes every version directory except the published
-one and the version(s) the descriptions pointed to before this run (current + previous). So
-publishing v2 with `--prune` while v1 is live keeps v1 (it becomes "previous", the rollback
-target); v1 is removed only by a later publish, e.g. `publish-tiles.sh v3 --prune` keeps v3 and v2
-and deletes v1. Re-running v2 does not change `previous`. To free v1 earlier, accept losing the
-rollback and delete it by hand: `rm -rf /srv/mars/tiles/v1`. `host-check.sh` raises an alert when
-`/srv/mars/tiles` exceeds `TILES_MAX_MB` (4096; two versions of ~0.7 GB side by side plus
-headroom; override it in the environment of the check).
+**Cleanup.** `publish-tiles.sh v<N> --prune` removes every version directory except: the published
+one; every version that any description (`/tiles/*.json`) points to now; and, for each layer in
+`tiles/.history/<layer>`, its current version and its rollback target (exactly the version
+`--rollback <layer>` would pick: the latest earlier one whose tiles and saved description are still
+on disk). So publishing v2 with `--prune` while v1 is live keeps v1 (the rollback target of the
+rovers); publishing a rover version or repeating a publish never takes away the rollback target of
+another layer (`mars` v3 survives `--prune` of a rover v5 and of a repeated `mars` v4). v1 is
+removed by a later publish, e.g. `publish-tiles.sh v3 --prune` keeps v3 and v2 and deletes v1. To free
+a version earlier, accept losing the rollback and delete it by hand: `rm -rf /srv/mars/tiles/v1`.
+`publish-tiles.sh` writes the size of `tiles/` to `tiles/.size_mb` after each publish. `host-check.sh`
+reads that file (it does not walk the million files every 5 minutes; once a day it refreshes it with
+`du` after the alert logic, under `timeout 90`) and raises an alert when it exceeds `TILES_MAX_MB`
+(40960: two versions of the global layer `mars`, ~16 GB each, plus the rovers and headroom; override it
+in the environment of the check), or when fewer than `INODE_FREE_MIN_PCT` (50) percent of the inodes of
+that volume are free. Tools needed on the server: `python3` (stock on Ubuntu; `bootstrap.sh` installs
+it; the script parses the descriptions with `python3 -I`).
 
 **Checks** (from outside; `<z>/<x>/<y>` of an existing tile from `v1/SHA256SUMS`): tile `200`,
 `content-type: image/webp`, `cache-control: public, max-age=31536000, immutable`, no
@@ -663,6 +671,137 @@ does not serve a file from `/srv/tiles` (Caddy normalises the path and the app a
 be `200` with the index page: check that the response has no `content-type: image/webp` and is not
 tiles JSON); `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://api.solindex.net/tiles/curiosity.json` `405`; every `/tiles/*`
 answer carries `content-security-policy: default-src 'none'; frame-ancestors 'none'`.
+
+### Global basemap (layer `mars`, parts, rollback)
+
+The global Mars basemap (docs/proposals/global-basemap-a.md) is one more layer in the same tile
+tree: `/tiles/mars.json` (description, `"format": 2`, field `"layer": "mars"`) and
+`/tiles/v<N>/mars/<z>/<x>/<y>.webp`. Caddy needs no change: the `@tiles` patterns take any layer
+name `[a-z]+`, so `mars` is served with the same headers as a rover (tiles `immutable`, not
+compressed; description `no-cache` + `ETag`, zstd/gzip; everything else 404, other methods 405).
+The version holds ONLY the layer `mars`: the rover versions (`v1`, `v2`, ...) and their
+descriptions are not touched, and `--prune` keeps every version that any description
+(`/tiles/*.json`) points to and each layer's rollback target. Size: ~690 thousand files, ~13-18 GB per version; two versions side by
+side during a replacement fit under `TILES_MAX_MB` = 40960 (`host-check.sh`).
+
+**Before the first upload** (one command each, as `deploy`):
+
+```
+df -h /srv/mars; df -i /srv/mars        # free space >= 2 x 18 GB + 1 GB; inodes: >= 50 % free (IFree% in df -i)
+```
+
+A version needs about 2 x its size while it is published (the parts stay in `incoming/` until the
+end, the unpacked copy is in `tiles/.stage-v<N>/` on the same volume): ~36 GB free at 18 GB.
+`publish-tiles.sh` checks this and the free inodes before it unpacks, and refuses otherwise. The
+same check can run BEFORE the upload (read-only, no lock), so a full disk is found at the start
+and not after hours of copying: `publish-tiles.sh --check-space 18` (gigabytes of the whole
+upload; needs 2 x that + `TILES_RESERVE_MB`, minus what already sits in `incoming/`, and about
+800 thousand free inodes). Put it in the same ssh command as the transfer (below).
+
+**Upload in parts.** `scripts/global_basemap_build.py` writes
+`tiles-v<N>-mars-01.tar` ... `-NN.tar` (~1 GB each; plain slices of one tree `tiles/mars.json`, `tiles/v<N>/SHA256SUMS`,
+`tiles/v<N>/mars/...`, in any split, no path in two parts) and `MANIFEST.sha256`
+(`sha256sum tiles-v<N>-mars-*.tar`) in `data/basemap/global/out/parts/`. Copy all of them to
+`/srv/mars/incoming/`. Windows OpenSSH has no `rsync`: use it from WSL (`rsync` over ssh, resumable)
+or fall back to `scp` per part:
+
+```
+# WSL (rsync resumes an interrupted part: --partial keeps the half-copied file)
+# --rsync-path runs the space check on the server first; rsync does not start when it fails
+rsync -av --partial --progress -e ssh --rsync-path='/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 18 && rsync' /mnt/c/.../data/basemap/global/out/parts/ deploy@api.solindex.net:/srv/mars/incoming/
+# Without rsync: check the space, then scp the parts one by one; after an interruption repeat only the broken part
+C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 18" && C:\Windows\System32\OpenSSH\scp.exe data\basemap\global\out\parts\tiles-v3-mars-07.tar deploy@api.solindex.net:/srv/mars/incoming/
+```
+
+Repeat the same command after an interruption: `rsync` continues the part, and a part that is
+still wrong is found by the sum check below. Check the upload on the server before publishing (a
+failure prints the bad part):
+
+```
+ssh deploy@api.solindex.net "cd /srv/mars/incoming && sha256sum --quiet -c MANIFEST.sha256 && ls tiles-v3-mars-*.tar | wc -l"
+```
+
+Parts older than a day raise the `host-check.sh` alert for `incoming/`: if the upload takes longer,
+expect it (or `touch` the files).
+
+**Publish** (not interactive; reads ~2 x 16 GB for the checks, so allow tens of minutes):
+
+```
+ssh deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v3 --layer mars --parts"
+```
+
+Before it unpacks anything the script refuses (the site and `mars.json` stay as they were): a part
+whose sum differs from `MANIFEST.sha256`, a part listed but missing, a part present but not listed,
+a gap in the numbering, a path that sits in two parts, entries that are not plain files or
+directories (one `tar -tv` listing per part decides), too little space or too few inodes. After
+unpacking, `SHA256SUMS` of the version is checked as a list first: every line must be
+`<sha256>  <layer>/<z>/<x>/<y>.webp` (a path like `/etc/hostname` or `../x` is refused) and the
+files in `v<N>/` must be exactly the listed ones (a stray file, a FIFO, a missing file: refused);
+only then `sha256sum -c` reads the files. Then the descriptions, parsed as JSON (`"format": 2` ->
+`"layer"` must be `mars`, `"base"` must be `v3/mars`; a key given twice, such as two `"base"`, is
+refused because a browser would take the last one). The heavy steps (`tar`, `sha256sum`, `find`,
+`du`, `rm -rf`) run under `ionice -c3 nice -n 19`, so Postgres on the same volume keeps its I/O
+(the idle class helps only with an I/O scheduler that honours it, e.g. `bfq`; check with
+`cat /sys/block/<disk>/queue/scheduler`; with `none` or `mq-deadline` only `nice` works). Only then
+`v3/` moves into place and `mars.json` is replaced by rename. The parts and `MANIFEST.sha256` are
+deleted on success. Add `--prune` to delete old versions that no description points to (each layer's
+rollback target stays, see "Cleanup"). It ends with the inode check:
+a warning when less than half of the inodes are free (`INODE_FREE_MIN_PCT`).
+
+**Checks after publishing** (from outside; `<z>/<x>/<y>` of an existing tile from `v3/SHA256SUMS`):
+
+```
+curl -sI -H 'Accept-Encoding: zstd, gzip' https://api.solindex.net/tiles/mars.json    # 200, cache-control: no-cache, etag, content-encoding
+curl -sI https://api.solindex.net/tiles/v3/mars/8/<x>/<y>.webp                       # 200, image/webp, immutable, no content-encoding
+curl -sI https://api.solindex.net/tiles/v3/mars/8/0/0.webp                           # 404 if that tile does not exist
+curl -sI https://api.solindex.net/tiles/curiosity.json; curl -sI https://api.solindex.net/tiles/v1/curiosity/<z>/<x>/<y>.webp   # rovers still 200
+df -i /srv/mars                                                                       # IFree% >= 50
+/srv/mars/repo/deploy/vps/host-check.sh                                               # no tiles / inodes problem
+```
+
+Browsers hold the old `mars.json` only until they revalidate (`no-cache`).
+
+**Rollback of one layer.** `publish-tiles.sh --rollback mars` switches only `mars.json` to the
+previous version of that layer (kept in `tiles/.history/mars`; its tiles and saved description must
+still be on disk, i.e. not pruned). Nothing else changes: rover descriptions and tiles are not
+touched. `--rollback mars v2` names the target; running it again goes back. If `mars` has no
+earlier version the script refuses; `--rollback mars --unpublish` then deletes `mars.json` (the
+layer answers 404 and the web interface shows the rover layer only; the tiles stay on disk until
+deleted by hand: `rm -rf /srv/mars/tiles/v3`). Check with `curl -sI .../tiles/mars.json`.
+
+**Load check before the public release of `mars`.** The tiles are served by Caddy from the same disk
+and CPU as Postgres and the app, and `/tiles/` has no request rate limit (see below). One map view
+fetches dozens to hundreds of tiles; a crawler or many viewers can multiply that. Measure on the
+server BEFORE the web interface starts offering the layer (`mars.json` is the switch: keep it
+unpublished, or `--rollback mars --unpublish` it, while measuring; the tiles are reachable by their
+URLs either way):
+
+1. Baseline: `curl -s -o /dev/null -w '%{time_total}\n' http://127.0.0.1:8000/health` ten times (note
+   the median and the worst), and `iostat -x 5 3` (`await`, `%util` of the data disk; package `sysstat`).
+2. Load: from the server itself, request random existing tiles for a few minutes over 6 parallel
+   connections, like a browser: take the paths with
+   `shuf -n 3000 <(sed -E 's/^.{66}//' /srv/mars/tiles/v3/SHA256SUMS)` and feed them to
+   `xargs -P 6 -I{} curl -sk -o /dev/null -w '%{http_code} %{time_total}\n' --resolve api.solindex.net:443:127.0.0.1 https://api.solindex.net/tiles/v3/{}`
+   (random paths defeat the page cache, the worst case; repeat once with the cache warm).
+3. During the load, in a second session: the `/health` loop from step 1, `iostat -x 5`, and
+   `docker compose logs --tail 20 app` for slow requests.
+4. **Stop criteria** (any one): the median `/health` time more than doubles or the worst exceeds 1 s;
+   `await` of the data disk over 50 ms for a minute or `%util` over 90 % while the load runs; any
+   `5xx` or a Postgres error in the logs; the `host-check.sh` alert fires. If it stops: do not
+   publish (or unpublish) `mars`, and write down the numbers.
+5. What to do when the disk or CPU does not hold: limit `/tiles/v*` in `limits.sh` (a per-address
+   request or bandwidth limit for that path, next to the connection limits), or put a CDN in front
+   of `/tiles/` (the tiles are immutable and cacheable for a year, so a CDN takes nearly all the
+   load). Both are a separate task with its own rehearsal, not part of the publish.
+
+**Edge limits and HTTP/2.** The public TLS listener offers HTTP/1.1 only (Caddyfile, `h1_only`), so a
+map view loads its tiles over up to 6 keep-alive connections per browser, not over one HTTP/2
+connection. The nftables limits (`limits.sh`: 500 open connections per IPv4 address, 100 new
+connections per second with a burst of 300) count connections, not requests, and Caddy has no
+request rate limit on `/tiles/` (the app's limiter sits behind the reverse proxy and never sees it).
+A stand test with 300 consecutive tile requests over one keep-alive connection returned 300 x 200.
+To repeat it against the server: `curl --http1.1 -s -o /dev/null -w '%{http_code}\n' $(for i in $(seq 300); do printf 'https://api.solindex.net/tiles/v3/mars/8/<x>/<y>.webp '; done) | sort | uniq -c`
+(one `curl` reuses the connection): expect `300 200`, no 429, no reset.
 
 ### 6. Checks after a rollout
 

@@ -56,7 +56,7 @@ fi
 
 echo "=== 3. firewall, updates, fail2ban, time zone, swap (applied 2026-11-22)"
 apt-get update -q
-apt-get install -y -q ufw unattended-upgrades fail2ban ca-certificates curl nftables
+apt-get install -y -q ufw unattended-upgrades fail2ban ca-certificates curl nftables python3
 # limits.sh loads its own table through mars-limits.service. The stock nftables.service would
 # load /etc/nftables.conf, which starts with `flush ruleset` and would wipe the ufw and Docker
 # tables: keep it off (it is off by default on Ubuntu).

@@ -1,11 +1,12 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { chooseLevel, parseManifest } from "../src/lib/basemap";
 import {
-  CREDIT,
+  CREDIT_BODY,
   makeManifest,
   tileFileFor,
   type ManifestJson,
 } from "../tests/fixtures/basemap/manifest";
+import { farAwayManifest } from "../tests/fixtures/basemap/global";
 import { horizontalOverflow, watchPage } from "./helpers";
 import {
   detail,
@@ -47,7 +48,7 @@ interface Tiles {
  */
 async function mockTiles(
   page: Page,
-  opts: { manifest?: ManifestJson | null; gate?: Promise<void> } = {},
+  opts: { manifest?: ManifestJson | null; gate?: Promise<void>; noGlobal?: boolean } = {},
 ): Promise<Tiles> {
   const requests: string[] = [];
   const manifest = opts.manifest === undefined ? makeManifest("curiosity") : opts.manifest;
@@ -56,6 +57,15 @@ async function mockTiles(
     async (route: Route) => {
       const path = new URL(route.request().url()).pathname;
       requests.push(path);
+      // The global layer (stage 24) is asked for by every rover map; here it holds no tile near the route.
+      if (path === "/tiles/mars.json") {
+        if (opts.noGlobal) return route.fulfill({ status: 404, body: "Not found" });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(farAwayManifest()),
+        });
+      }
       if (path === "/tiles/curiosity.json") {
         if (opts.gate) await opts.gate;
         if (!manifest) return route.fulfill({ status: 404, body: "Not found" });
@@ -79,7 +89,7 @@ async function mockTiles(
   return {
     requests,
     tiles: () => requests.filter((p) => p.endsWith(".webp")),
-    manifests: () => requests.filter((p) => p.endsWith(".json")).length,
+    manifests: () => requests.filter((p) => p === "/tiles/curiosity.json").length,
   };
 }
 
@@ -126,7 +136,9 @@ test.describe("basemap AC-15 only our own /tiles/ is used", () => {
     expect(t.tiles().length).toBeGreaterThan(0);
     expect(t.tiles().length).toBeLessThanOrEqual(40);
     for (const p of t.requests)
-      expect(p).toMatch(/^\/tiles\/(curiosity\.json|v\d+\/curiosity\/\d+\/\d+\/\d+\.webp)$/);
+      expect(p).toMatch(
+        /^\/tiles\/(curiosity\.json|mars\.json|v\d+\/curiosity\/\d+\/\d+\/\d+\.webp)$/,
+      );
     expect(foreign, "no request to another host").toEqual([]);
     expect(watch.badResponses).toEqual([]);
     expect(watch.consoleErrors).toEqual([]);
@@ -182,7 +194,7 @@ test.describe("basemap AC-17 the route does not wait for the description", () =>
   }) => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const t = await setup(page, { gate });
+    const t = await setup(page, { gate, noGlobal: true });
     await openMap(page, false);
     await expect.poll(() => t.manifests()).toBe(1); // asked for, still held back
     const svg = page.locator(`${CANVAS} svg`).first();
@@ -204,7 +216,7 @@ test.describe("basemap AC-12/AC-14 no description, and the credit", () => {
   test("basemap AC-12 a 404 description: a plain map, no checkbox, no credit, no console errors from the page", async ({
     page,
   }) => {
-    await setup(page, { manifest: null });
+    await setup(page, { manifest: null, noGlobal: true });
     await openMap(page, false);
     await expect(page.locator(`${CANVAS} svg path.route-base`)).toHaveCount(1);
     await expect(page.getByRole("checkbox", { name: /basemap/i })).toHaveCount(0);
@@ -220,7 +232,7 @@ test.describe("basemap AC-12/AC-14 no description, and the credit", () => {
     const credit = page.getByTestId("basemap-credit");
     await expect(credit).toBeVisible();
     await expect(credit).toContainText("HiRISE");
-    expect((await credit.textContent()) ?? "").toContain(CREDIT);
+    expect((await credit.textContent()) ?? "").toContain(CREDIT_BODY);
     const c = await rectOf(credit);
     const canvas = await rectOf(page.locator(CANVAS));
     // basemap-polish AC-1: under the map area, not on it
@@ -483,7 +495,7 @@ test.describe("basemap-polish AC-2 the credit is whole and fits the page", () =>
       await openRover(page, rover);
       const credit = page.getByTestId("basemap-credit");
       await expect(credit).toBeVisible();
-      expect(((await credit.textContent()) ?? "").trim()).toContain(CREDIT);
+      expect(((await credit.textContent()) ?? "").trim()).toContain(CREDIT_BODY);
       const m = await credit.evaluate((e) => {
         const cs = getComputedStyle(e);
         const r = e.getBoundingClientRect();

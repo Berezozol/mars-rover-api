@@ -4,7 +4,12 @@ import { App } from "../src/App";
 import type { Traverse, Waypoint } from "../src/api/types";
 import { fitView, prepare, project } from "../src/lib/mapgeo";
 import { curiosity, mockApi, perseverance, spirit } from "./helpers";
-import { CREDIT, makeManifest, referenceManifest, type RoverId } from "./fixtures/basemap/manifest";
+import {
+  CREDIT_BODY,
+  makeManifest,
+  referenceManifest,
+  type RoverId,
+} from "./fixtures/basemap/manifest";
 
 // docs/proposals/route-map-basemap.md, AC-10..AC-14 and AC-18 (the route page with a mocked /tiles/{rover}.json),
 // plus the pixels of AC-7/AC-8 as the <image> elements show them. Written from the spec.
@@ -402,8 +407,7 @@ describe("AC-14 the credit", () => {
     await waitForTiles();
     const credit = screen.getByTestId("basemap-credit");
     expect(credit.classList.contains("basemap-credit")).toBe(true);
-    expect(credit.textContent).toContain(CREDIT);
-    expect(credit.tagName).toBe("P");
+    expect(credit.textContent).toContain(CREDIT_BODY);
     expect(credit.closest("svg")).toBeNull();
     // under the map (basemap-polish AC-1), not inside the map area
     expect(credit.closest(".mp-wrap")).toBeNull();

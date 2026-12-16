@@ -1,11 +1,22 @@
 // Small pieces shared by both maps over the orbital basemap.
 
-/** Credit of the imagery as plain text under the map (outside the SVG, not focusable). */
-export function BasemapCredit({ credit }: { credit: string }) {
+/** Credit of the imagery as plain text under the map (outside the SVG, not focusable): one label, one source per line. */
+export function BasemapCredit({ credit }: { credit: string | readonly string[] }) {
+  const lines = (typeof credit === "string" ? [credit] : [...credit])
+    .map((c) => c.replace(/^Basemap:\s*/, ""))
+    .filter((c) => c !== "");
+  if (lines.length === 0) return null;
   return (
-    <p class="basemap-credit" data-testid="basemap-credit">
-      {credit}
-    </p>
+    <div class="basemap-credit" data-testid="basemap-credit">
+      <span class="basemap-credit-label">Imagery:</span>
+      <ul class="basemap-credit-list">
+        {lines.map((c) => (
+          <li key={c} data-testid="basemap-credit-line">
+            {c}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

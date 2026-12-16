@@ -36,6 +36,9 @@ export interface ManifestJson {
 export const CREDIT =
   "Basemap: HiRISE orthomosaic, NASA/JPL-Caltech/University of Arizona; mosaic by T. Parker and F. J. Calef III (JPL), USGS Astrogeology Science Center.";
 
+/** The rover credit as the client shows it: the leading "Basemap: " is stripped (AC-29). */
+export const CREDIT_BODY = CREDIT.replace(/^Basemap: /, "");
+
 /** Level `z` of the scheme: 0.5 * 2^(7 - z) metres per pixel, pixels almost square at `latRef`. */
 export function level(z: number, latRef: number, rows: Rows): Level {
   const m = 0.5 * 2 ** (7 - z);

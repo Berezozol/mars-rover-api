@@ -50,7 +50,6 @@ QUADS = [f"MC{n:02d}" for n in range(8, 24)]
 PRIORITY = ["MC23", "MC13"]  # rover quads first (spec 6.3)
 URL_CTX = HOST + "Mars_MRO_CTX_Equi_Mosaics_Robbins/6mpp/{q}_6mpp.16bit.tif"
 URL_THEMIS = HOST.removesuffix("Mars/") + "Mars_MO_THEMIS-IR-Day_mosaic_global_100m_v12.tif"
-URL_THEMIS_ALT = URL_THEMIS
 W24, H24 = 111140, 74093  # OVERVIEW_LEVEL=1 (24 m) of every quad, +-1 (AC-4)
 MAX_LEVEL_BYTES = 13.5e9  # AC-4
 MAX_REQ_PER_QUAD = 1600  # AC-5
@@ -93,6 +92,7 @@ def docker_base(data: Path, name: str | None, net: bool) -> list[str]:
         "-e", "CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif",
         "-e", "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES=YES",
         "-e", "CPL_VSIL_CURL_CHUNK_SIZE=1048576",
+        "-e", "GDAL_HTTP_MULTIRANGE=SERIAL",  # one connection per process (AC-5)
         "-e", "GDAL_HTTP_TIMEOUT=120", "-e", "GDAL_HTTP_MAX_RETRY=3", "-e", "GDAL_HTTP_RETRY_DELAY=5",
         "-e", "GDAL_CACHEMAX=512", "-e", "CPL_DEBUG=ON",
         "-v", f"{data}:/d", "-v", f"{ROOT / 'scripts'}:/job:ro",
@@ -169,6 +169,7 @@ class Runner:
         self.done = 0
         self.skipped = 0
         self.failed = 0
+        self.failed_labels: list[str] = []
 
     def should_stop(self) -> bool:
         if self.stop or (self.data / "STOP").exists():
@@ -193,7 +194,7 @@ class Runner:
             time.sleep(0.5)
 
     def run_job(self, job: dict) -> None:
-        """job: kind, label, final(Path), url, srcwin(x,y,w,h), ot, extra_co, oo, expect(w,h)."""
+        """job: label, final(Path), url, srcwin(x,y,w,h), ot, extra_co, oo. Size is checked later by `verify`."""
         final: Path = job["final"]
         if final.exists():
             self.skipped += 1
@@ -248,7 +249,8 @@ class Runner:
             journal(self.data, {"ev": "retry", "label": job["label"], "attempt": attempt, "rc": r.returncode,
                                 "requests": n, "bytes": b, "err": r.stderr[-300:]})  # fmt: skip
             part.unlink(missing_ok=True)
-            time.sleep(30 * attempt)
+            if attempt < 3:
+                time.sleep(30 * attempt)
         with self.lock:
             self.names.discard(name)
         dt = time.time() - t0
@@ -256,6 +258,7 @@ class Runner:
         if r.returncode != 0:
             part.unlink(missing_ok=True)
             self.failed += 1
+            self.failed_labels.append(job["label"])
             journal(self.data, {"ev": "abort" if self.interrupted else "fail", "label": job["label"],
                                 "rc": r.returncode, "s": round(dt, 1), "requests": n, "bytes": b})  # fmt: skip
             return
@@ -287,7 +290,7 @@ def ctx_jobs(
         jobs.append({
             "label": f"{q}/s{i:03d}", "final": d / f"s{i:03d}.tif", "url": url,
             "srcwin": (0, y0, W24, h), "ot": "Int16", "extra_co": ["-co", "PREDICTOR=2"],
-            "oo": ["-oo", "OVERVIEW_LEVEL=1"], "expect": (W24, h),
+            "oo": ["-oo", "OVERVIEW_LEVEL=1"],
         })  # fmt: skip
     return jobs[:max_strips] if max_strips else jobs
 
@@ -320,6 +323,7 @@ def cmd_fetch(a: argparse.Namespace) -> int:
     total_req = total_bytes = 0
     print(f"{'quad':5} {'strips':>6} {'todo':>5} {'est req':>8} {'level GB':>9}")
     plans = {}
+    incomplete: list[str] = []
     for q in quads:
         jobs = ctx_jobs(data, q, rows, root_strips, a.max_strips)
         todo = [j for j in jobs if not j["final"].exists()]
@@ -349,12 +353,22 @@ def cmd_fetch(a: argparse.Namespace) -> int:
             runner.stop = False
             if runner.interrupted:
                 return 3
+            if runner.failed:
+                print(f"FAILED strips ({runner.failed}): {', '.join(runner.failed_labels)}")
+                return 6
         if (data / "STOP").exists():
             print("STOP file found")
             return 0
         if a.max_strips:
             continue
-        if all(j["final"].exists() for j in jobs):
+        missing = [j["label"] for j in jobs if not j["final"].exists()]
+        if missing:
+            journal(data, {"ev": "incomplete", "quad": q, "missing": missing})
+            print(
+                f"{q} INCOMPLETE, not verified: {len(missing)} strips missing: {', '.join(missing)}"
+            )
+            incomplete.append(q)
+        else:
             v = check_strips(data, q, rows, root_strips / q)
             journal(data, {"ev": "verify", "quad": q, **v})
             print(f"{q} verify rc={v['rc']} {v['out']}")
@@ -368,6 +382,9 @@ def cmd_fetch(a: argparse.Namespace) -> int:
                 )  # fmt: skip
                 if r.returncode != 0:
                     return 5
+    if incomplete:
+        print(f"incomplete quads: {', '.join(incomplete)}")
+        return 6
     return 0
 
 
@@ -395,6 +412,8 @@ def cmd_themis(a: argparse.Namespace) -> int:
         return 0
     runner = Runner(data, min(a.max_conn, 3), a.interrupt_after_s)
     runner.run(jobs)
+    if runner.failed:
+        print(f"FAILED strips ({runner.failed}): {', '.join(runner.failed_labels)}")
     return 3 if runner.interrupted else (0 if runner.failed == 0 else 1)
 
 
@@ -584,26 +603,26 @@ def c_tone(d: Path) -> None:
 
 
 def c_themis(gdal, d: Path) -> None:  # noqa: ANN001
-    ds = None
-    used = URL_THEMIS
-    for u in (URL_THEMIS, URL_THEMIS_ALT):
-        try:
-            ds = gdal.Open("/vsicurl/" + u)
-            used = u
-            break
-        except RuntimeError as e:
-            print("themis open failed:", u, e)
-    if ds is None:
-        raise SystemExit("THEMIS not reachable")
+    try:
+        ds = gdal.Open("/vsicurl/" + URL_THEMIS)
+    except RuntimeError as e:
+        raise SystemExit(f"THEMIS not reachable: {e}") from e
+    srs = ds.GetSpatialRef()
     b = ds.GetRasterBand(1)
     bx, by = b.GetBlockSize()
     meta = {
-        "url": used, "w": ds.RasterXSize, "h": ds.RasterYSize, "gt": list(ds.GetGeoTransform()),
+        "url": URL_THEMIS, "w": ds.RasterXSize, "h": ds.RasterYSize, "gt": list(ds.GetGeoTransform()),
         "dtype": gdal.GetDataTypeName(b.DataType), "block": [bx, by], "nodata": b.GetNoDataValue(),
         "compression": ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE"),
         "interleave": ds.GetMetadataItem("INTERLEAVE", "IMAGE_STRUCTURE"),
         "layout": "tiles" if bx < ds.RasterXSize else "strips", "overviews": b.GetOverviewCount(),
+        "srs_proj4": srs.ExportToProj4() if srs is not None else None,
+        "central_meridian": srs.GetProjParm("central_meridian", -999.0) if srs is not None else None,
     }  # fmt: skip
+    if meta["central_meridian"] != 180.0:
+        print(
+            "WARNING: THEMIS central meridian is not 180: the build will refuse to tile", flush=True
+        )
     (d / "meta" / "themis.json").write_text(json.dumps(meta, indent=1))
     print("THEMIS", meta, flush=True)
 
