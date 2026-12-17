@@ -20,3 +20,5 @@ setup-log.txt
 # Local data caches (MER PDS index files, samples)
 /data/
 .backfill-*.log
+# Lead's hand-over notes between role runs (local only)
+.claude/handoff/
