@@ -71,6 +71,10 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
+      # Guards of the agent team (zone_guard, change_guard): a weakened hook fails here.
+      - name: Claude Code hook tests
+        run: uv run pytest -q .claude/tests
+
       # Same script docker-compose mounts into /docker-entrypoint-initdb.d.
       - name: Create test database
         run: >-

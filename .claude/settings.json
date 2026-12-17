@@ -12,10 +12,7 @@
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git log *)",
-      "Bash(git rev-parse *)",
-      "Bash(git commit *)",
-      "Bash(git push origin stage-*)",
-      "Bash(git push -u origin stage-*)"
+      "Bash(git rev-parse *)"
     ],
     "ask": [
       "Edit(/.claude/hooks/**)",
@@ -23,7 +20,41 @@
       "Edit(/.claude/settings.json)",
       "Write(/.claude/settings.json)",
       "Edit(/.claude/tools/**)",
-      "Write(/.claude/tools/**)"
+      "Write(/.claude/tools/**)",
+      "Edit(/.claude/settings.local.json)",
+      "Write(/.claude/settings.local.json)",
+      "Edit(/.claude/agents/**)",
+      "Write(/.claude/agents/**)",
+      "Edit(/.claude/skills/**)",
+      "Write(/.claude/skills/**)",
+      "Edit(/CLAUDE.md)",
+      "Write(/CLAUDE.md)",
+      "Edit(/docs/API.md)",
+      "Write(/docs/API.md)",
+      "Edit(/docs/LEGACY-API.md)",
+      "Write(/docs/LEGACY-API.md)",
+      "Edit(/docs/openapi.json)",
+      "Write(/docs/openapi.json)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(curl *)",
+      "Bash(uv run --group tools pip-audit *)",
+      "Bash(npm audit *)",
+      "Bash(npx playwright install *)",
+      "WebFetch",
+      "WebSearch"
+    ],
+    "deny": [
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git add -A *)",
+      "Bash(git add -A)",
+      "Bash(git add --all *)",
+      "Bash(git add --all)",
+      "Bash(git add .)"
     ]
   },
   "hooks": {
@@ -39,12 +70,22 @@
         ]
       },
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash",
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
             "command": "uv run --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/zone_guard.py\"",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/change_guard.py\"",
+            "timeout": 20
           }
         ]
       }
@@ -57,6 +98,16 @@
             "type": "command",
             "command": "uv run --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/format_on_write.py\"",
             "timeout": 70
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/change_guard.py\"",
+            "timeout": 20
           }
         ]
       }
