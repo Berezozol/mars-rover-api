@@ -17,7 +17,7 @@ from app.services.api_keys import IssuedKey, OwnAccount, normalize_email
 from app.services.key_mail import MailStatus
 
 # A token is 32 random bytes in base64url without padding.
-TOKEN_PATTERN = r"^[A-Za-z0-9_-]{43}$"
+TOKEN_PATTERN = r"^[A-Za-z0-9_-]{43}$"  # noqa: S105
 Token = Annotated[StrictStr, Field(pattern=TOKEN_PATTERN)]
 
 

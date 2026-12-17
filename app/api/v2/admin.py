@@ -50,7 +50,7 @@ from app.services.api_keys import ApiKeyService
 from app.services.key_mail import KeyMailOutbox
 from app.services.usage import UsageService
 
-ADMIN_TOKEN_HEADER = "X-Admin-Token"
+ADMIN_TOKEN_HEADER = "X-Admin-Token"  # noqa: S105
 
 _token_header = APIKeyHeader(
     name=ADMIN_TOKEN_HEADER,

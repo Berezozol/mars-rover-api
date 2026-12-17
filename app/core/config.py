@@ -417,7 +417,7 @@ def check_signup_settings(settings: Settings) -> None:
 
 MIN_ADMIN_TOKEN_LENGTH = 16
 # Placeholder marker of the example env files; such a token must never go live.
-ADMIN_TOKEN_PLACEHOLDER = "change-me"
+ADMIN_TOKEN_PLACEHOLDER = "change-me"  # noqa: S105
 
 
 def check_admin_token(value: SecretStr | None) -> str:

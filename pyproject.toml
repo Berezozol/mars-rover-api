@@ -42,6 +42,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+xfail_strict = true
 addopts = "-rfE --tb=short --strict-markers"
 markers = [
     "unit: fast tests without database or network",
@@ -54,10 +55,16 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "T20", "S105", "S106", "S107"]
 
 [tool.ruff.lint.per-file-ignores]
 "migrations/versions/*.py" = ["E501"]
+"app/cli.py" = ["T20"]
+"scripts/**" = ["T20"]
+"examples/**" = ["T20"]
+"deploy/**" = ["T20"]
+".claude/**" = ["T20"]
+"tests/**" = ["T20", "S105", "S106", "S107"]
 
 [tool.mypy]
 files = ["app"]
