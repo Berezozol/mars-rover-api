@@ -12,7 +12,13 @@
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git log *)",
-      "Bash(git rev-parse *)"
+      "Bash(git rev-parse *)",
+      "Bash(uv run python *)",
+      "Bash(python *)",
+      "Bash(python3 *)",
+      "Bash(curl *)",
+      "Bash(sleep *)",
+      "Bash(cd *)"
     ],
     "ask": [
       "Edit(/.claude/hooks/**)",
@@ -39,7 +45,6 @@
       "Bash(git push *)",
       "Bash(ssh *)",
       "Bash(scp *)",
-      "Bash(curl *)",
       "Bash(uv run --group tools pip-audit *)",
       "Bash(npm audit *)",
       "Bash(npx playwright install *)",
