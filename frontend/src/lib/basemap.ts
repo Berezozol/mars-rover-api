@@ -2,6 +2,7 @@
 // the tiles that cover a view. Pure functions; tiles are static files of our own host (`/tiles/`).
 import {
   bandHeight,
+  globalTileBounds,
   mPerPx as gridMPerPx,
   nCols,
   nRows,
@@ -466,4 +467,70 @@ export function planBasemap(
     plan.credits.push(...globalCredits(globalMap, view, [...new Set(marsTop.map((t) => t.z))]));
   }
   return plan;
+}
+
+// ---------- the whole-planet screen: copies of the world across 0/360 ----------
+
+/** A tile of the copy `k` of the world: drawn `k * 360` degrees east of its grid position. */
+export interface WrappedTile extends TileRef {
+  k: number;
+}
+
+/** Tag the tiles of one copy of the world; the copy is part of the key of a drawn tile. */
+export function wrapTiles(tiles: readonly TileRef[], k: number): WrappedTile[] {
+  return tiles.map((t) => ({ ...t, k }));
+}
+
+/** The tiles of the whole-planet screen: `mars` sublayers (coarse underlay, then the chosen level) and the credits. */
+export interface WrappedPlan {
+  mars: WrappedTile[][];
+  credits: string[];
+}
+
+/**
+ * Tiles of `mars` for a view whose centre is at east longitude `eastLon` (0..360, any value is wrapped by
+ * the caller): every copy of the world the view touches is planned on its own and merged, nearest to the
+ * centre first, so that one sublayer stays within its limit however many copies there are.
+ */
+export function planGlobalWrapped(
+  globalMap: GlobalBasemap,
+  view: { W: number; H: number; ppu: number; lat: number },
+  eastLon: number,
+  kx: number,
+  dpr: number,
+  copies: readonly number[],
+): WrappedPlan {
+  const out: WrappedTile[][] = [[], []];
+  const credits: string[] = [];
+  for (const k of copies) {
+    // In the frame of copy k the view is centred 360 * k degrees to the west.
+    const v: View = {
+      W: view.W,
+      H: view.H,
+      ppu: view.ppu,
+      cx: (eastLon - 360 * k) * kx,
+      cy: -view.lat,
+    };
+    const plan = planBasemap(null, globalMap, v, kx, dpr);
+    plan.mars.forEach((tiles, i) => out[i]!.push(...wrapTiles(tiles, k)));
+    for (const c of plan.credits) if (!credits.includes(c)) credits.push(c);
+  }
+  const g = globalMap.grid;
+  const cap = [UNDER_MAX_TILES, MAX_TILES];
+  const dist = (t: WrappedTile): number => {
+    const b = globalTileBounds(t.z, t.y, t.x, g);
+    const lon = (b.west + b.east) / 2 + 360 * t.k;
+    const lat = (b.north + b.south) / 2;
+    return ((lon - eastLon) * kx) ** 2 + (lat - view.lat) ** 2;
+  };
+  const sublayers = out.map((tiles, i) => {
+    if (tiles.length <= cap[i]!) return tiles;
+    return tiles
+      .map((t) => ({ t, d: dist(t) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, cap[i])
+      .map((e) => e.t)
+      .sort((a, b) => a.k - b.k); // column 0 of the next copy covers the overlap past 360
+  });
+  return { mars: sublayers, credits };
 }

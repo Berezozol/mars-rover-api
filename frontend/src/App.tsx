@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { Data, DataSetPage } from "./pages/Data";
 import { Flights } from "./pages/Flights";
 import { Home } from "./pages/Home";
+import { Mars } from "./pages/Mars";
 import { Keys } from "./pages/Keys";
 import { KeysConfirm } from "./pages/KeysConfirm";
 import { KeysDelete } from "./pages/KeysDelete";
@@ -86,6 +87,9 @@ export function App() {
       break;
     case "dataSet":
       page = <DataSetPage key={route.set} set={route.set} />;
+      break;
+    case "mars":
+      page = <Mars />;
       break;
     case "search":
       page = <Search />;

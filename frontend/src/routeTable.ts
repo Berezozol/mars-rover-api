@@ -42,6 +42,7 @@ export const ROUTE_TABLE: { template: string; build: (p: Params) => RouteMatch }
     build: (p) => ({ name: "dataSet", set: p.data_set as DataSet }),
   },
   { template: "/search", build: () => ({ name: "search" }) },
+  { template: "/mars", build: () => ({ name: "mars" }) },
   { template: "/stats", build: () => ({ name: "stats" }) },
   { template: "/status", build: () => ({ name: "status" }) },
   { template: "/keys", build: () => ({ name: "keys" }) },

@@ -4,7 +4,7 @@
 Run with: uv run --no-project python scripts/basemap_build.py <action> [options]
 
 Actions
-  build     (--profile v1|v2, --stage all|clean|z57|z8|z04|manifest, --part k/n) warp + cut tiles for --rover (curiosity | perseverance | all), write
+  build     (--profile v1|v2, --feather-px N, --stage all|clean|z57|z8|z04|manifest, --part k/n) warp + cut tiles for --rover (curiosity | perseverance | all), write
             tiles/{rover}.json and tiles/v<N>/SHA256SUMS (paths relative to v<N>/)
   verify    description vs files vs SHA256SUMS (AC-1, AC-4 numbers)
   ac2       2000 random points within 1 km of traverse vertices (AC-2) + uncovered stretches
@@ -164,6 +164,12 @@ def main() -> int:
         choices=["all", "clean", "z57", "z8", "z04", "manifest"],
         help="build in pieces (each docker run stays under 10 minutes): clean, z57, z8, z04, manifest",
     )
+    ap.add_argument(
+        "--feather-px",
+        type=float,
+        default=None,
+        help="alpha ramp (px of the level) inward from the edge of valid source data; default 8 for --version 5, else 0 (v2 behaviour)",
+    )
     ap.add_argument("--part", default="0/1", help="k/n: k-th block of n chunks (z57, z8)")
     ap.add_argument("--use-msr", default="1", choices=["0", "1"])
     ap.add_argument("--vrt-order", default="msr_then_trn", choices=["msr_then_trn", "trn_then_msr"])
@@ -172,6 +178,11 @@ def main() -> int:
     args = ap.parse_args()
     rovers = ROVERS if args.rover == "all" else [args.rover]
     out: Path = args.out.resolve()
+    feather = (
+        args.feather_px if args.feather_px is not None else (8.0 if args.version == 5 else 0.0)
+    )
+    if args.action in ("build", "repro") and feather > 0 and args.profile != "v2":
+        raise SystemExit("--feather-px needs --profile v2")
     env = {"USE_MSR": args.use_msr, "VRT_ORDER": args.vrt_order, "BASEMAP_PROFILE": args.profile}
     v = str(args.version)
 
@@ -191,6 +202,8 @@ def main() -> int:
                 args.stage,
                 "--part",
                 args.part,
+                "--feather-px",
+                str(feather),
             ]
             if args.no_current:
                 cmd.append("--no-current")
@@ -234,6 +247,8 @@ def main() -> int:
                     str(args.quality),
                     "--built",
                     args.built,
+                    "--feather-px",
+                    str(feather),
                 ],
                 second,
                 env,

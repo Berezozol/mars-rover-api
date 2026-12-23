@@ -85,20 +85,22 @@ const names = (root: HTMLElement) =>
 // ----- AC-1: the header and the rover's row of tabs -----
 
 describe("shell AC-1 the header", () => {
-  it("shell AC-1 has exactly Rovers, Search, Data (menu), Stats, Status, API docs, in this order", async () => {
+  it("shell AC-1 has exactly Rovers, Search, Mars, Data (menu), Stats, Status, API docs, in this order", async () => {
     open("/no-such-page");
     await screen.findByRole("heading", { name: "Page not found" });
     const nav = mainNav();
     const items = [...nav.querySelectorAll<HTMLElement>("a, button")]
       .filter((el) => !el.closest("ul[hidden], [hidden]"))
       .map((el) => (el.textContent ?? "").trim());
-    expect(items).toHaveLength(6);
+    // stage 25 AC-14 added "Mars" after "Search"
+    expect(items).toHaveLength(7);
     expect(items[0]).toBe("Rovers");
     expect(items[1]).toBe("Search");
-    expect(items[2]).toMatch(/^Data/);
-    expect(items[3]).toBe("Stats");
-    expect(items[4]).toBe("Status");
-    expect(items[5]).toBe("API docs");
+    expect(items[2]).toBe("Mars");
+    expect(items[3]).toMatch(/^Data/);
+    expect(items[4]).toBe("Stats");
+    expect(items[5]).toBe("Status");
+    expect(items[6]).toBe("API docs");
     expect(within(nav).getByRole("button", { name: /^Data/ })).toBeTruthy();
   });
 
@@ -111,13 +113,14 @@ describe("shell AC-1 the header", () => {
     }
   });
 
-  it("shell AC-1 the items lead to /, /search, /stats, /status and /docs", async () => {
+  it("shell AC-1 the items lead to /, /search, /mars, /stats, /status and /docs", async () => {
     open("/no-such-page");
     await screen.findByRole("heading", { name: "Page not found" });
     const nav = mainNav();
     const href = (name: string) => within(nav).getByRole("link", { name }).getAttribute("href");
     expect(href("Rovers")).toBe("/");
     expect(href("Search")).toBe("/search");
+    expect(href("Mars")).toBe("/mars");
     expect(href("Stats")).toBe("/stats");
     expect(href("Status")).toBe("/status");
     expect(href("API docs")).toBe("/docs");

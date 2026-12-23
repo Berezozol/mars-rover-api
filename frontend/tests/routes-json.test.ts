@@ -74,6 +74,7 @@ const TEMPLATES = [
   "/keys/confirm",
   "/keys/manage",
   "/keys/delete",
+  "/mars",
 ];
 
 describe(`owner-2-7 AC-5 routes.json (${fromBuild ? "dist/routes.json" : "built from src/routeTable.ts"})`, () => {
@@ -82,8 +83,8 @@ describe(`owner-2-7 AC-5 routes.json (${fromBuild ? "dist/routes.json" : "built 
     expect(Object.keys(doc).sort()).toEqual(["params", "routes", "version"]);
   });
 
-  it("owner-2-7 AC-5 lists the 17 templates of site-404.md section 6", () => {
-    expect(doc.routes).toHaveLength(17);
+  it("owner-2-7 AC-5 lists the 17 templates of site-404.md section 6 and /mars (stage 25, AC-13)", () => {
+    expect(doc.routes).toHaveLength(18);
     expect([...doc.routes].sort()).toEqual([...TEMPLATES].sort());
   });
 

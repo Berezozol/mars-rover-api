@@ -490,3 +490,33 @@ input[type="password"].mono-in, input[type="text"].mono-in { font-family: var(--
 .mock-bar label { display: inline-flex; gap: 6px; align-items: center; }
 .mock-addr { font: var(--fs-xs)/1.4 var(--mono); color: var(--text-muted); }
 .api-err { margin-top: var(--s2); }
+
+/* ---------- Stage 25: whole-Mars screen and map zoom limits (mars.html, map.html) ---------- */
+/* Zoom button at its limit: visibly inactive (dashed, flat), not only dimmed. */
+.map-tools .btn[disabled] { opacity: 1; background: var(--surface-2); border-style: dashed; border-color: var(--border-strong); color: var(--text-faint); }
+.map-tools .btn[disabled]:hover { background: var(--surface-2); color: var(--text-faint); }
+
+/* Overflow menu in the header (phones): primary items stay, the rest move under "More". */
+.nav-more { display: none; position: relative; }
+.nav-more > summary {
+  list-style: none; cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 var(--s3); border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500;
+}
+.nav-more > summary::-webkit-details-marker { display: none; }
+.nav-more > summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) translateY(-2px); }
+.nav-more[open] > summary, .nav-more > summary:hover { background: var(--surface-2); color: var(--text); }
+.nav-more.has-current > summary { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.nav-more .menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px; padding: var(--s1);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow), 0 8px 24px rgb(0 0 0 / .12);
+  display: flex; flex-direction: column;
+}
+.nav-more .menu a { display: flex; align-items: center; min-height: 44px; padding: 0 var(--s3); border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-size: var(--fs-sm); font-weight: 500; }
+.nav-more .menu a:hover { background: var(--surface-2); }
+.nav-more .menu a[aria-current="page"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 640px) {
+  .nav.has-more { overflow: visible; justify-content: space-between; }
+  .nav.has-more .nav-extra { display: none; }
+  .nav.has-more > a { min-height: 44px; display: inline-flex; align-items: center; }
+  .nav-more { display: block; }
+}

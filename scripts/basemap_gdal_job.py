@@ -150,6 +150,47 @@ def down2(rgb: np.ndarray, a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return out, amax
 
 
+def feather_alpha(a: np.ndarray, f: float, outside_invalid: bool = False) -> np.ndarray:
+    """Alpha ramp inward from the edge of valid data (alpha > 0): alpha * min(1, d / f).
+
+    ``d`` is the Euclidean distance in pixels to the nearest pixel with alpha 0 (an edge pixel has
+    d = 1, so the ramp reaches 255 at d = f).  Only pixels within f of an invalid pixel are
+    touched.  ``outside_invalid``: pixels beyond the array are no data (whole-level rasters);
+    otherwise they count as valid and the caller supplies a margin of >= ceil(f) px.
+    """
+    if f <= 0:
+        return a
+    r = int(math.ceil(f))
+    inv = np.pad(a == 0, r, constant_values=outside_invalid)
+    if not inv.any():
+        return a
+    dil = inv.copy()
+    for axis in (0, 1):
+        src = dil.copy()
+        for s in range(1, r + 1):
+            sl_a = [slice(None)] * 2
+            sl_b = [slice(None)] * 2
+            sl_a[axis], sl_b[axis] = slice(s, None), slice(None, -s)
+            dil[tuple(sl_a)] |= src[tuple(sl_b)]
+            dil[tuple(sl_b)] |= src[tuple(sl_a)]
+    band = (dil & ~inv)[r:-r, r:-r]
+    ys, xs = np.nonzero(band)
+    if ys.size == 0:
+        return a
+    ys, xs = ys + r, xs + r
+    d2 = np.full(ys.size, f * f + 1.0)
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            q = dy * dy + dx * dx
+            if q == 0 or q > f * f:
+                continue
+            d2 = np.where(inv[ys + dy, xs + dx], np.minimum(d2, q), d2)
+    ramp = np.clip(np.sqrt(d2) / f, 0.0, 1.0)
+    out = a.copy()
+    out[ys - r, xs - r] = np.rint(a[ys - r, xs - r] * ramp).astype(np.uint8)
+    return out
+
+
 def write_webp(path: str, rgb: np.ndarray, a: np.ndarray, quality: int) -> int:
     h, w = a.shape
     rgb = rgb.copy()
@@ -208,6 +249,30 @@ def warp_window(src, g: Grid, z: int, gx: int, gy: int, w: int, h: int, ovr: str
     if rgb.shape[0] == 1:
         rgb = np.repeat(rgb, 3, axis=0)
     return rgb, a
+
+
+def warp_padded(src, g: Grid, z: int, gx: int, gy: int, w: int, h: int, ovr: str, pad: int):
+    """Like warp_window, but also returns the alpha of the window grown by ``pad`` px on every side.
+
+    The colour and alpha of the window itself come from the very same warp call as without a
+    margin (so they stay identical to v2: GDAL's approximate transformer depends on the window).
+    The margin is warped as four thin strips and is only used to measure the distance to the edge.
+    """
+    rgb, al = warp_window(src, g, z, gx, gy, w, h, ovr)
+    if pad == 0:
+        return rgb, al, al
+    big = np.zeros((h + 2 * pad, w + 2 * pad), dtype=np.uint8)
+    big[pad:-pad, pad:-pad] = al
+    big[:pad] = warp_window(src, g, z, gx - pad, gy - pad, w + 2 * pad, pad, ovr)[1]
+    big[-pad:] = warp_window(src, g, z, gx - pad, gy + h, w + 2 * pad, pad, ovr)[1]
+    big[pad:-pad, :pad] = warp_window(src, g, z, gx - pad, gy, pad, h, ovr)[1]
+    big[pad:-pad, -pad:] = warp_window(src, g, z, gx + w, gy, pad, h, ovr)[1]
+    return rgb, al, big
+
+
+def maxpool2(a: np.ndarray) -> np.ndarray:
+    h, w = a.shape
+    return a.reshape(h // 2, 2, w // 2, 2).max(axis=(1, 3))
 
 
 # ----------------------------------------------------------------------------- build
@@ -289,6 +354,9 @@ def stats_from_disk(st: Stats, tiles_root: str) -> None:
 
 def do_build(a) -> None:
     rover, ver, stage = a.rover, a.version, a.stage
+    feather = float(a.feather_px)
+    if feather > 0 and not FULL:
+        raise SystemExit("--feather-px needs BASEMAP_PROFILE=v2")
     pts = load_vertices(TRAVERSE[rover])
     work = f"/work/{rover}"
     tiles_root = f"/out/tiles/v{ver}/{rover}"
@@ -335,8 +403,9 @@ def do_build(a) -> None:
         print(f"{len(chunks)} z5 chunks", flush=True)
         chunks = pick_part(chunks, a.part)
         print(f"{len(chunks)} z5 chunks in part {a.part}", flush=True)
+        p7 = 4 * int(math.ceil(feather))  # margin (z7 px) so the ramp sees the neighbouring chunks
         for n, (x5, y5, bx, by) in enumerate(chunks):
-            rgb, al = warp_window(src, g, 7, x5 * 2048, y5 * 2048, 2048, 2048, "NONE")
+            rgb, al, big = warp_padded(src, g, 7, x5 * 2048, y5 * 2048, 2048, 2048, "NONE", p7)
             if al.max() == 0:
                 continue
             if bx is not None:
@@ -345,8 +414,14 @@ def do_build(a) -> None:
             level = {7: (rgb, al)}
             level[6] = down2(*level[7])
             level[5] = down2(*level[6])
+            bigs = {7: big}
+            bigs[6] = maxpool2(bigs[7])
+            bigs[5] = maxpool2(bigs[6])
             for z in (7, 6, 5):
                 c, k = level[z]
+                if feather > 0:
+                    pz = p7 >> (7 - z)
+                    k = feather_alpha(bigs[z], feather)[pz:-pz, pz:-pz]
                 per = 1 << (z - 5)
                 for j in range(per):
                     for i in range(per):
@@ -359,10 +434,27 @@ def do_build(a) -> None:
     if FULL and stage in ("all", "z8"):
         chunks = pick_part(corridor_chunks(), a.part)
         print(f"{len(chunks)} z8 chunks in part {a.part}", flush=True)
-        for n, (x5, y5, bx, by) in enumerate(chunks):
-            rgb, al = warp_window(src, g, 8, x5 * 4096, y5 * 4096, 4096, 4096, "NONE")
-            m = mask[by * TILE : (by + 1) * TILE, bx * TILE : (bx + 1) * TILE]
-            al = np.where(np.repeat(np.repeat(m, 8, axis=0), 8, axis=1), al, 0).astype(np.uint8)
+        for n, (x5, y5, _bx, _by) in enumerate(chunks):
+            p8 = int(math.ceil(feather))
+            rgb, al, big = warp_padded(src, g, 8, x5 * 4096, y5 * 4096, 4096, 4096, "NONE", p8)
+            al = big
+            wx0, wy0 = x5 * 4096 - p8, y5 * 4096 - p8
+            cx0, cy0 = wx0 // 8, wy0 // 8
+            cx1, cy1 = (wx0 + al.shape[1] - 1) // 8 + 1, (wy0 + al.shape[0] - 1) // 8 + 1
+            mw = np.zeros((cy1 - cy0, cx1 - cx0), dtype=bool)
+            ya, yb = max(cy0, ty0 * TILE), min(cy1, ty0 * TILE + mask.shape[0])
+            xa, xb = max(cx0, tx0 * TILE), min(cx1, tx0 * TILE + mask.shape[1])
+            if ya < yb and xa < xb:
+                mw[ya - cy0 : yb - cy0, xa - cx0 : xb - cx0] = mask[
+                    ya - ty0 * TILE : yb - ty0 * TILE, xa - tx0 * TILE : xb - tx0 * TILE
+                ]
+            mw = np.repeat(np.repeat(mw, 8, axis=0), 8, axis=1)
+            oy, ox = wy0 - cy0 * 8, wx0 - cx0 * 8
+            mw = mw[oy : oy + al.shape[0], ox : ox + al.shape[1]]
+            al = np.where(mw, al, 0).astype(np.uint8)
+            al = feather_alpha(al, feather)
+            if p8:
+                al = al[p8:-p8, p8:-p8]
             for j in range(8):
                 for i in range(8):
                     sl = (slice(j * TILE, (j + 1) * TILE), slice(i * TILE, (i + 1) * TILE))
@@ -401,8 +493,24 @@ def do_build(a) -> None:
                 ]
                 cur[(tx, ty)] = (c, k)
         for z in (4, 3, 2, 1, 0):
+            feathered = {}
+            if feather > 0:
+                kx0, ky0 = min(x for x, _ in cur), min(y for _, y in cur)
+                kx1, ky1 = max(x for x, _ in cur), max(y for _, y in cur)
+                mos = np.zeros(((ky1 - ky0 + 1) * TILE, (kx1 - kx0 + 1) * TILE), np.uint8)
+                for (x, y), (_, k) in cur.items():
+                    mos[
+                        (y - ky0) * TILE : (y - ky0 + 1) * TILE,
+                        (x - kx0) * TILE : (x - kx0 + 1) * TILE,
+                    ] = k
+                mos = feather_alpha(mos, feather, outside_invalid=True)
+                for x, y in cur:
+                    feathered[(x, y)] = mos[
+                        (y - ky0) * TILE : (y - ky0 + 1) * TILE,
+                        (x - kx0) * TILE : (x - kx0 + 1) * TILE,
+                    ]
             for (x, y), (c, k) in sorted(cur.items()):
-                emit(z, x, y, c, k)
+                emit(z, x, y, c, feathered.get((x, y), k))
             if z == 0:
                 break
             nxt_keys = sorted({(x // 2, y // 2) for x, y in cur})
@@ -451,7 +559,7 @@ def do_build(a) -> None:
     else:
         Path(f"/out/tiles/{rover}.json").write_text(text, encoding="utf-8")
     stats = {
-        "rover": rover, "quality": a.quality, "seconds": round(time.time() - t0),
+        "rover": rover, "quality": a.quality, "feather_px": feather, "seconds": round(time.time() - t0),
         "levels": {
             z: {"tiles": len(st.tiles[z]), "bytes": st.bytes[z],
                 "bytes_per_tile_px": st.bytes[z] / max(1, len(st.tiles[z]) * TILE * TILE),
@@ -854,6 +962,12 @@ def main() -> None:
     b.add_argument("--quality", type=int, default=70)
     b.add_argument("--built", required=True)
     b.add_argument("--no-current", action="store_true")
+    b.add_argument(
+        "--feather-px",
+        type=float,
+        default=0.0,
+        help="alpha ramp width at the edge of valid data (0 = v2 behaviour)",
+    )
     b.add_argument(
         "--stage", default="all", choices=["all", "clean", "z57", "z8", "z04", "manifest"]
     )

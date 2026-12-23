@@ -61,6 +61,21 @@ export const lonLeft = (z: number, y: number, x: number, g: GridParams = DEFAULT
 export const lonRight = (z: number, y: number, x: number, g: GridParams = DEFAULT_GRID): number =>
   Math.min(lonLeft(z, y, x, g) + tileWidthDeg(z, y, g), 360);
 
+/**
+ * Where to draw the picture of a tile. A file always holds a full tile width: past 360 the last column goes
+ * on with what lies east of 0, so it is drawn past 360 too. Fitting it into the clipped width of
+ * `globalTileBounds` would squeeze the picture.
+ */
+export function globalTileImageBounds(
+  z: number,
+  y: number,
+  x: number,
+  g: GridParams = DEFAULT_GRID,
+) {
+  const b = globalTileBounds(z, y, x, g);
+  return { ...b, east: b.west + tileWidthDeg(z, y, g) };
+}
+
 /** Corners of a tile in degrees (north/south are those of the full band). */
 export function globalTileBounds(z: number, y: number, x: number, g: GridParams = DEFAULT_GRID) {
   const north = latTop(z, y, g);

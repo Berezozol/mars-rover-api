@@ -7,7 +7,7 @@ import {
   type GlobalBasemap,
   type TileRef,
 } from "../lib/basemap";
-import { globalTileBounds } from "../lib/globalGrid";
+import { globalTileImageBounds } from "../lib/globalGrid";
 import { project, type View } from "../lib/mapgeo";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -71,7 +71,7 @@ export function BasemapLayer({
               "mars",
               tiles,
               (t) => globalTileHref(globalMap, t.z, t.x, t.y),
-              (t) => globalTileBounds(t.z, t.y, t.x, globalMap.grid),
+              (t) => globalTileImageBounds(t.z, t.y, t.x, globalMap.grid),
             )}
           </g>
         ))}

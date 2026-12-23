@@ -8,6 +8,15 @@ export const M_PER_DEG = 59160;
 /** Highest zoom: about 3 cm per pixel. */
 export const MAX_PPU = 2e6;
 
+/** Zooming out goes at least this far: the view is this wide on the ground. */
+export const MIN_VIEW_KM = 200;
+
+/**
+ * Level of the whole-planet map opened by "Whole Mars" from a rover map: much wider than MIN_VIEW_KM (about
+ * 1 800 km at 1 280 px, 500 km on a phone), yet close enough for the marker card's way back to the route map.
+ */
+export const WHOLE_MARS_Z = 2;
+
 /** Route as flat arrays (no per-point objects): segment `s` covers vertices `[from, to)`. */
 export interface Route {
   lons: number[];
@@ -129,6 +138,25 @@ export function minPpu(b: Bounds, W: number, H: number): number {
     W / (Math.max(b.maxX - b.minX, 1e-5) * 1.24),
     H / (Math.max(b.maxY - b.minY, 1e-5) * 1.24),
   );
+}
+
+/**
+ * The zoom at which a map `W` px wide shows `km` kilometres. `kx` does not change the result: a
+ * projected unit (`lon * kx` or `lat`) is `M_PER_DEG` metres both ways.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function minPpuKm(km: number, W: number, _kx: number): number {
+  return (W * M_PER_DEG) / (km * 1000);
+}
+
+/** The zoom limit of both rover maps: the whole route with a margin, and never narrower than 200 km. */
+export function lowPpu(b: Bounds, W: number, H: number, kx: number): number {
+  return Math.min(minPpu(b, W, H) * 0.6, minPpuKm(MIN_VIEW_KM, W, kx));
+}
+
+/** Which zoom buttons still do something. */
+export function zoomLimits(v: View, lo: number): { canIn: boolean; canOut: boolean } {
+  return { canIn: v.ppu < MAX_PPU * (1 - 1e-9), canOut: v.ppu > lo * (1 + 1e-9) };
 }
 
 /** Zoom by factor `f` around pixel (ax, ay), keeping the point under it fixed. */
@@ -295,13 +323,17 @@ export function highlightRuns(
 /** Grid step in degrees giving at least `minPx` between lines. */
 export function niceStep(ppu: number, kx: number, minPx: number): number {
   const steps = [
-    0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1,
+    0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
+    1, 2,
   ];
   const pxPerDeg = ppu * Math.min(1, kx);
   return steps.find((s) => s * pxPerDeg >= minPx) ?? steps[steps.length - 1]!;
 }
 
-const BAR_KM = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+const BAR_KM = [
+  0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000,
+  5000,
+];
 
 /** The longest round scale bar (km) that is at most `maxPx` wide, and its width in px. */
 export function scaleBar(ppu: number, maxPx = 130): { km: number; px: number } {

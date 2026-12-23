@@ -2,8 +2,21 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/pre
 import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import type { Traverse, Waypoint } from "../src/api/types";
-import { fitView, prepare, project } from "../src/lib/mapgeo";
+import { fitView, M_PER_DEG, MIN_VIEW_KM, minPpuKm, prepare, project } from "../src/lib/mapgeo";
 import { apiError, curiosity, detail, mockApi, page, perseverance, spirit } from "./helpers";
+import {
+  canvasOf,
+  openMap,
+  pressToLimit,
+  ROVER_IDS,
+  SIZES,
+  STOPS,
+  uncovered,
+  viewKm,
+  wholeMarsUrls,
+  zoomIn,
+  zoomOut,
+} from "./zoom-helpers";
 
 /** The strip under the canvas repeats "Photos of sol N" (map-polish AC-4): these tests mean the panel's link. */
 const inPanel = () => ({
@@ -400,5 +413,131 @@ describe("Location block on the photo card", () => {
     await waitFor(() =>
       expect(screen.queryByRole("img", { name: /route with the position/ })).toBeNull(),
     );
+  });
+});
+
+// ---------- stage 25 (docs/proposals/stage-25-whole-mars.md): AC-28..AC-30 on the route map ----------
+
+describe("stage 25 AC-28 the lowest zoom of a map (unit)", () => {
+  it("AC-28 the limit is a view 200 km wide", () => {
+    expect(MIN_VIEW_KM).toBe(200);
+  });
+
+  // By the scale bar a pixel is M_PER_DEG / ppu metres: the visible width is W of them.
+  for (const [km, W, lat] of [
+    [200, 343, 0],
+    [200, 856, 18.45],
+    [200, 600, -4.6],
+    [400, 600, 18.45],
+  ] as const) {
+    it(`AC-28 minPpuKm(${km}, ${W}, kx at ${lat} deg) shows ${km} km across`, () => {
+      const ppu = minPpuKm(km, W, Math.cos((lat * Math.PI) / 180));
+      const shown = (W * M_PER_DEG) / ppu / 1000;
+      expect(shown).toBeGreaterThan(km * 0.995);
+      expect(shown).toBeLessThan(km * 1.005);
+    });
+  }
+});
+
+describe("stage 25 AC-28 'Zoom out' to the end on the route map", () => {
+  for (const rover of ROVER_IDS) {
+    for (const [screenPx, w, h] of SIZES) {
+      it(`AC-28 ${rover}, ${screenPx} px: at least 200 km across and covered by mars tiles`, async () => {
+        await openMap(rover, "route", w, h);
+        pressToLimit(zoomOut);
+        expect(zoomOut().disabled).toBe(true);
+        // the scale bar is drawn to 0.1 px, hence the 1 km of slack
+        expect(viewKm("route", w)).toBeGreaterThan(199);
+        // the limit is the smaller of the old one and 200 km: a short route stops right there
+        expect(viewKm("route", w)).toBeLessThan(205);
+        await waitFor(() => expect(uncovered("route", w, h)).toEqual([]));
+      });
+    }
+  }
+
+  it("AC-28 the '-' key of the map stops at the same limit", async () => {
+    await openMap("perseverance", "route", 856, 560);
+    for (let i = 0; i < 60; i++) fireEvent.keyDown(canvasOf("route"), { key: "-" });
+    expect(viewKm("route", 856)).toBeGreaterThan(199);
+    expect(viewKm("route", 856)).toBeLessThan(205);
+  });
+});
+
+describe("stage 25 AC-29 zoom buttons at the limits, route map", () => {
+  for (const rover of ROVER_IDS) {
+    it(`AC-29 ${rover}: 'Zoom out' is disabled at the minimum only, and comes back after zooming in`, async () => {
+      await openMap(rover, "route");
+      expect(zoomOut().disabled).toBe(false);
+      expect(zoomIn().disabled).toBe(false);
+      pressToLimit(zoomOut);
+      expect(zoomOut().hasAttribute("disabled")).toBe(true);
+      expect(zoomIn().disabled).toBe(false);
+      fireEvent.click(zoomIn());
+      expect(zoomOut().disabled).toBe(false);
+    });
+
+    it(`AC-29 ${rover}: 'Zoom in' is disabled at the maximum only, and comes back after zooming out`, async () => {
+      await openMap(rover, "route");
+      pressToLimit(zoomIn);
+      expect(zoomIn().hasAttribute("disabled")).toBe(true);
+      expect(zoomOut().disabled).toBe(false);
+      fireEvent.click(zoomOut());
+      expect(zoomIn().disabled).toBe(false);
+    });
+  }
+
+  for (const [name, button, other] of [
+    ["Zoom out", zoomOut, zoomIn],
+    ["Zoom in", zoomIn, zoomOut],
+  ] as const) {
+    it(`AC-29 the focused '${name}' that becomes disabled hands the focus to the other zoom button`, async () => {
+      await openMap("perseverance", "route");
+      button().focus();
+      expect(document.activeElement).toBe(button());
+      pressToLimit(button);
+      expect(button().disabled).toBe(true);
+      await waitFor(() => expect(document.activeElement).toBe(other()));
+    });
+  }
+
+  it("AC-29 reaching the limit from the keyboard on the map disables the button and leaves the focus on the map", async () => {
+    await openMap("perseverance", "route");
+    const map = canvasOf("route");
+    map.focus();
+    for (let i = 0; i < 60; i++) fireEvent.keyDown(map, { key: "-" });
+    expect(zoomOut().disabled).toBe(true);
+    expect(document.activeElement).toBe(map);
+    fireEvent.keyDown(map, { key: "+" });
+    expect(zoomOut().disabled).toBe(false);
+  });
+});
+
+describe("stage 25 AC-30 'Whole Mars' on the route map", () => {
+  const expectCentre = async (lat: number, lon: number) => {
+    for (const url of await wholeMarsUrls()) {
+      expect(url.pathname).toBe("/mars");
+      expect(Math.abs(Number(url.searchParams.get("lat")) - lat)).toBeLessThan(0.002);
+      expect(Math.abs(Number(url.searchParams.get("lon")) - lon)).toBeLessThan(0.002);
+      expect(url.searchParams.get("z")).toMatch(/^\d+(\.\d+)?$/);
+    }
+  };
+
+  for (const rover of ROVER_IDS) {
+    it(`AC-30 ${rover}: leads to /mars centred on the last stop, whatever the map shows or has selected`, async () => {
+      await openMap(rover, "route");
+      const last = STOPS[rover].at(-1)!;
+      await expectCentre(last.lat, last.lon);
+      fireEvent.click(screen.getByRole("button", { name: /Select stop: sol 10,/ }));
+      pressToLimit(zoomOut);
+      await expectCentre(last.lat, last.lon);
+    });
+  }
+
+  it("AC-30 following the link opens the whole-planet screen", async () => {
+    await openMap("curiosity", "route");
+    const link = (await screen.findAllByRole("link", { name: /whole mars/i }))[0]!;
+    fireEvent.click(link);
+    await waitFor(() => expect(window.location.pathname).toBe("/mars"));
+    expect(await screen.findByRole("group", { name: /map of mars/i })).toBeTruthy();
   });
 });

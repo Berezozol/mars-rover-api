@@ -17,6 +17,19 @@ import {
   photo,
   spirit,
 } from "./helpers";
+import {
+  openMap,
+  pressToLimit,
+  routeCentre,
+  ROVER_IDS,
+  SIZES,
+  STOPS,
+  uncovered,
+  viewKm,
+  wholeMarsUrls,
+  zoomIn,
+  zoomOut,
+} from "./zoom-helpers";
 
 const PHOTOS = "/api/v2/photos";
 const CREDIT = "NASA/JPL-Caltech/LANL/CNES/IRAP";
@@ -287,4 +300,73 @@ describe("Photos near a point: failures and races", () => {
     await new Promise((r) => setTimeout(r, 20)); // let the stale answer land: absence cannot be awaited
     expect(screen.queryByText("OLD-CREDIT")).toBeNull();
   });
+});
+
+// ---------- stage 25 (docs/proposals/stage-25-whole-mars.md): AC-28..AC-30 in "Photos near a point" ----------
+
+describe("stage 25 AC-28 'Zoom out' to the end in 'Photos near a point'", () => {
+  for (const rover of ROVER_IDS) {
+    for (const [screenPx, w, h] of SIZES) {
+      it(`AC-28 ${rover}, ${screenPx} px: at least 200 km across and covered by mars tiles`, async () => {
+        await openMap(rover, "near", w, h);
+        pressToLimit(zoomOut);
+        expect(zoomOut().disabled).toBe(true);
+        expect(viewKm("near", w)).toBeGreaterThan(199);
+        expect(viewKm("near", w)).toBeLessThan(205);
+        await waitFor(() => expect(uncovered("near", w, h)).toEqual([]));
+      });
+    }
+  }
+});
+
+describe("stage 25 AC-29 zoom buttons at the limits, 'Photos near a point'", () => {
+  for (const [name, button, other] of [
+    ["Zoom out", zoomOut, zoomIn],
+    ["Zoom in", zoomIn, zoomOut],
+  ] as const) {
+    for (const rover of ROVER_IDS) {
+      it(`AC-29 ${rover}: '${name}' is disabled at its limit only, and comes back after the opposite step`, async () => {
+        await openMap(rover, "near");
+        expect(button().disabled).toBe(false);
+        pressToLimit(button);
+        expect(button().hasAttribute("disabled")).toBe(true);
+        expect(other().disabled).toBe(false);
+        fireEvent.click(other());
+        expect(button().disabled).toBe(false);
+      });
+    }
+
+    it(`AC-29 the focused '${name}' that becomes disabled hands the focus to the other zoom button`, async () => {
+      await openMap("curiosity", "near");
+      button().focus();
+      pressToLimit(button);
+      expect(button().disabled).toBe(true);
+      await waitFor(() => expect(document.activeElement).toBe(other()));
+    });
+  }
+});
+
+describe("stage 25 AC-30 'Whole Mars' in 'Photos near a point' leads to the centre of the view", () => {
+  const expectCentre = async (lat: number, lon: number) =>
+    waitFor(async () => {
+      for (const url of await wholeMarsUrls()) {
+        expect(url.pathname).toBe("/mars");
+        expect(Math.abs(Number(url.searchParams.get("lat")) - lat)).toBeLessThan(0.002);
+        expect(Math.abs(Number(url.searchParams.get("lon")) - lon)).toBeLessThan(0.002);
+        expect(url.searchParams.get("z")).toMatch(/^\d+(\.\d+)?$/);
+      }
+    });
+
+  for (const rover of ROVER_IDS) {
+    it(`AC-30 ${rover}: the point at first, the middle of the route after 'Whole route'`, async () => {
+      await openMap(rover, "near");
+      // the view opens on the circle round the point (the first stop), not on the last stop of the rover
+      await expectCentre(STOPS[rover][0]!.lat, STOPS[rover][0]!.lon);
+      fireEvent.click(screen.getByRole("button", { name: "Whole route" }));
+      const c = routeCentre(rover);
+      await expectCentre(c.lat, c.lon);
+      pressToLimit(zoomOut);
+      await expectCentre(c.lat, c.lon);
+    });
+  }
 });

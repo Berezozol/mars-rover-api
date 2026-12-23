@@ -1,11 +1,13 @@
 """Global basemap archive: build script <-> deploy/vps/publish-tiles.sh (stage 24).
 
-Spec: docs/proposals/global-basemap-a.md (AC-8, AC-11, AC-14). Fake tiles and work markers on
-tmp_path, commands called through main(); no GDAL, no network.
+Spec: docs/proposals/global-basemap-a.md (AC-8, AC-11, AC-14) and
+docs/proposals/stage-25-whole-mars.md (AC-20). Fake tiles and work markers on tmp_path, commands
+called through main(); no GDAL, no Docker, no network.
 """
 
 import hashlib
 import json
+import os
 import re
 import sys
 import tarfile
@@ -262,15 +264,135 @@ def test_archive_with_stop_file_returns_3_and_writes_nothing(tmp_path, monkeypat
     assert not parts.exists() or not any(parts.iterdir())
 
 
-def test_archive_with_too_many_parts_refuses_with_1_and_removes_parts(
+def snapshot(d: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
+
+
+def make_old_parts(root: Path) -> Path:
+    """A good set of a previous build in out/parts/."""
+    parts = root / "out" / "parts"
+    parts.mkdir(parents=True)
+    (parts / f"tiles-v{VERSION - 1}-mars-01.tar").write_bytes(b"old good part")
+    (parts / "MANIFEST.sha256").write_bytes(b"old manifest\n")
+    return parts
+
+
+def test_archive_with_too_many_parts_refuses_with_1_and_keeps_old_parts(
     tmp_path, monkeypatch, capsys
 ):
+    """AC-20: refusal -> code 1, parts/ byte-identical, no parts.tmp/."""
     make_build(tmp_path)
     assert run(monkeypatch, "manifest", "--root", str(tmp_path), "--version", str(VERSION)) == 0
+    parts = make_old_parts(tmp_path)
+    before = snapshot(parts)
     monkeypatch.setattr(build, "MAX_PARTS", 1)  # 1 MB parts give 3+ parts for these tiles
+
     assert run(monkeypatch, "archive", "--root", str(tmp_path), "--part-mb", "1") == 1
+
     assert "archive refused" in capsys.readouterr().out
-    assert not list((tmp_path / "out" / "parts").glob("*.tar"))
+    assert snapshot(parts) == before
+    assert not (tmp_path / "out" / "parts.tmp").exists()
+
+
+def test_archive_success_replaces_parts_with_new_set_only(tmp_path, monkeypatch):
+    """AC-20: success -> parts/ holds only the new set and MANIFEST.sha256."""
+    make_build(tmp_path)
+    parts = make_old_parts(tmp_path)
+    (parts / "stale.txt").write_bytes(b"stale")
+
+    parts = manifest_and_archive(monkeypatch, tmp_path)
+
+    names = sorted(p.name for p in parts.iterdir())
+    assert names[0] == "MANIFEST.sha256"
+    assert all(PART_NAME.fullmatch(n).group(1) == str(VERSION) for n in names[1:])
+    listed = [line.split("  ")[1] for line in (parts / "MANIFEST.sha256").read_text().splitlines()]
+    assert listed == names[1:]
+    assert not (tmp_path / "out" / "parts.tmp").exists()
+
+
+def test_archive_first_run_without_parts_dir_creates_it(tmp_path, monkeypatch):
+    """AC-20: no previous parts/ -> it is created, nothing temporary is left."""
+    make_build(tmp_path)
+
+    parts = manifest_and_archive(monkeypatch, tmp_path)
+
+    assert (parts / "MANIFEST.sha256").is_file()
+    assert not (tmp_path / "out" / "parts.tmp").exists()
+
+
+def test_archive_when_swapping_in_new_set_fails_keeps_old_parts(tmp_path, monkeypatch):
+    """AC-20: parts.tmp/ -> parts/ fails with OSError -> the previous set is back in parts/."""
+    make_build(tmp_path)
+    assert run(monkeypatch, "manifest", "--root", str(tmp_path), "--version", str(VERSION)) == 0
+    parts = make_old_parts(tmp_path)
+    before = snapshot(parts)
+    failed = []
+
+    def failing(real):
+        def rename(src, dst, *args, **kwargs):
+            if Path(src).name == "parts.tmp":
+                failed.append(str(dst))
+                raise OSError("simulated rename failure")
+            return real(src, dst, *args, **kwargs)
+
+        return rename
+
+    monkeypatch.setattr(os, "rename", failing(os.rename))
+    monkeypatch.setattr(os, "replace", failing(os.replace))
+
+    try:
+        rc = run(monkeypatch, "archive", "--root", str(tmp_path), "--part-mb", "1")
+    except OSError:
+        rc = None
+
+    assert failed, "the swap of parts.tmp/ was not attempted"
+    assert rc != 0
+    assert parts.is_dir(), "parts/ is gone after the failed swap"
+    assert snapshot(parts) == before
+
+
+@pytest.fixture
+def docker_calls(monkeypatch):
+    """Records every attempt to start a process instead of starting Docker."""
+    calls: list[list[str]] = []
+
+    class Proc:
+        returncode = 0
+
+        def __init__(self, cmd, **kwargs):
+            calls.append(cmd)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(build.subprocess, "Popen", Proc)
+    monkeypatch.setattr(build.subprocess, "run", Proc)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "out_args", [[], ["--out-dir", "out"]], ids=["out-dir-omitted", "out-dir-is-out"]
+)
+def test_tile_debug_ramp_into_the_main_out_dir_refuses_before_docker(
+    tmp_path, monkeypatch, capsys, docker_calls, out_args
+):
+    """--debug-ramp writes analysis tiles: it must never land in the real out/."""
+    with pytest.raises(SystemExit) as exc:
+        run(monkeypatch, "tile", "--root", str(tmp_path), "--z", "3", "--debug-ramp", *out_args)
+
+    assert exc.value.code not in (0, None)
+    message = f"{exc.value.code} {capsys.readouterr().err}"
+    assert "--out-dir" in message
+    assert docker_calls == []
+
+
+def test_tile_debug_ramp_with_own_out_dir_starts_docker(tmp_path, monkeypatch, docker_calls):
+    args = ("--root", str(tmp_path), "--z", "3", "--workers", "1", "--out-dir", "ramp")
+
+    assert run(monkeypatch, "tile", *args, "--debug-ramp") == 0
+
+    assert len(docker_calls) == 1
+    assert "--debug-ramp" in docker_calls[0]
 
 
 class FakeGdal:

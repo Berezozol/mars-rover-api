@@ -128,16 +128,29 @@
       <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="8" fill="var(--accent)"/><ellipse cx="13" cy="13" rx="12" ry="4.5" fill="none" stroke="var(--text-muted)" stroke-width="1.4" transform="rotate(-20 13 13)"/></svg>
       Sol Index <small>unofficial</small>
     </a>
-    <nav class="nav" aria-label="Main">
+    <nav class="nav has-more" aria-label="Main">
       <a href="index.html">Rovers</a>
-      <a href="photos.html?rover=perseverance" title="Latest sol">Photos</a>
+      <a href="photos.html?rover=perseverance">Photos</a>
       <a href="search.html">Search</a>
-      <a href="manifest.html">Timeline</a>
-      <a href="map.html" aria-current="page">Route map</a>
-      <a href="flights.html">Flights</a>
-      <a href="data.html">Data</a>
-      <a href="stats.html">Stats</a>
-      <a href="index.html#api">API</a>
+      <a class="nav-extra" href="manifest.html">Timeline</a>
+      <a class="nav-extra" href="map.html" aria-current="page">Route map</a>
+      <a class="nav-extra" href="mars.html">Mars</a>
+      <a class="nav-extra" href="flights.html">Flights</a>
+      <a class="nav-extra" href="data.html">Data</a>
+      <a class="nav-extra" href="stats.html">Stats</a>
+      <a class="nav-extra" href="index.html#api">API</a>
+      <details class="nav-more has-current" id="nav-more">
+        <summary aria-label="More pages (current page: Route map)">More</summary>
+        <div class="menu">
+          <a href="manifest.html">Timeline</a>
+          <a href="map.html" aria-current="page">Route map</a>
+          <a href="mars.html">Mars</a>
+          <a href="flights.html">Flights</a>
+          <a href="data.html">Data</a>
+          <a href="stats.html">Stats</a>
+          <a href="index.html#api">API</a>
+        </div>
+      </details>
     </nav>
     <button class="theme-toggle" type="button" aria-label="Toggle colour theme">Theme</button>
   </div>
@@ -199,6 +212,7 @@
           <button class="btn btn-sm" type="button" id="fit-all">Whole route</button>
           <button class="btn btn-sm" type="button" id="fit-range" disabled>Selected range</button>
           <button class="btn btn-sm" type="button" id="go-latest">Latest stop</button>
+          <a class="btn btn-sm" id="whole-mars" href="mars.html" title="Open the whole-planet map centred on the rover's last stop">Whole Mars</a>
           <label class="tgl" id="tgl-samples"><input type="checkbox" id="show-samples" checked> Samples</label>
           <div class="legend" aria-label="Legend">
             <span><i class="lg-route"></i>Route</span>
@@ -218,6 +232,7 @@
           <span id="live" aria-live="polite">&nbsp;</span>
           <span class="spacer"></span>
           <span id="smp-foot"></span>
+          <span id="zoom-note" hidden>Zoomed out as far as this map goes (view about 200 km wide). <a href="mars.html" id="zoom-note-link">Whole Mars</a> shows the planet.</span>
           <span>Plain background: no imagery. Drag to pan, Ctrl + wheel to zoom.</span>
         </div>
       </section>
@@ -378,7 +393,22 @@ function niceStep(minPx) {
   const pxPerDeg = state.ppu * Math.min(1, kx);
   return steps.find(s => s * pxPerDeg >= minPx) || steps[steps.length - 1];
 }
+/* Zoom limits (AC-29): the button that reached its limit becomes disabled; focus moves to its pair first. */
+function updZoomUi() {
+  const zi = $('#z-in'), zo = $('#z-out'), has = !!route;
+  const atMin = has && state.ppu <= state.minPpu * 0.6 * 1.001, atMax = has && state.ppu >= 4e7 * 0.999;
+  [[zo, atMin, zi], [zi, atMax, zo]].forEach(([b, off, other]) => {
+    if (off && document.activeElement === b) other.focus();
+    b.disabled = off || !has;
+    b.title = off ? (b === zo ? 'Minimum zoom: the view is about 200 km wide' : 'Maximum zoom') : '';
+  });
+  $('#zoom-note').hidden = !atMin;
+  const it = has ? DATA[state.rover].items : [], last = it[it.length - 1];
+  const href = last ? `mars.html?lat=${last.lat.toFixed(3)}&lon=${last.lon.toFixed(3)}&z=6` : 'mars.html';
+  $('#whole-mars').href = href; $('#zoom-note-link').href = href;
+}
 function drawMap() {
+  updZoomUi();
   if (!route) { svg.innerHTML = ''; return; }
   const d = route.d, inR = rangeItems(), ranged = hasRange();
   const inSet = new Set(inR.map(o => o.i));

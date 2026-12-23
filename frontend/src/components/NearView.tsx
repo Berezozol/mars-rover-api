@@ -10,6 +10,7 @@ import { fmt } from "../lib/format";
 import { useAsync } from "../lib/hooks";
 import { useBasemap } from "../lib/useBasemap";
 import { useMapWheel } from "../lib/useMapWheel";
+import { marsQuery } from "../lib/marsView";
 import {
   centerOn,
   dotsPath,
@@ -20,7 +21,7 @@ import {
   gridLon,
   latLabel,
   lonLabel,
-  minPpu,
+  lowPpu,
   nearestStop,
   niceStep,
   pathData,
@@ -28,7 +29,9 @@ import {
   scaleBar,
   scaleLabel,
   unproject,
+  WHOLE_MARS_Z,
   zoomAt,
+  zoomLimits,
   type Prepared,
   type View,
 } from "../lib/mapgeo";
@@ -59,6 +62,7 @@ import { BasemapLayer } from "./BasemapLayer";
 import { BusyAlert } from "./Busy";
 import { BasemapCredit, Halo, HoverRing } from "./MapBits";
 import { Pager } from "./Pager";
+import { ZoomButtons } from "./ZoomButtons";
 import { PhotoTile } from "./PhotoTile";
 import { ErrorAlert, GridSkeleton } from "./States";
 import { ApiHint } from "./ApiHint";
@@ -157,7 +161,7 @@ export function NearView({ rover, data, near }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const lowZoom = (v: View) => minPpu(bounds, v.W, v.H) * 0.6;
+  const lowZoom = (v: View) => lowPpu(bounds, v.W, v.H, kx);
 
   // Ctrl/Cmd + wheel always zooms; a plain wheel zooms once the map is active (a click, a tap or the keyboard).
   const active = useMapWheel(mapRef, setView, lowZoom);
@@ -407,6 +411,9 @@ export function NearView({ rover, data, near }: Props) {
     }
     return lines;
   }, [view, kx, W, H]);
+  const { canIn, canOut } = zoomLimits(view, lowZoom(view));
+  // "Whole Mars" opens the planet map at what this map shows now.
+  const marsHref = `/mars${marsQuery({ ...unproject(view, kx, W / 2, H / 2), z: WHOLE_MARS_Z })}`;
   const bar = scaleBar(view.ppu);
   const { km: barKm, px: barPx } = bar;
   const shownLabels = useMemo(() => {
@@ -449,22 +456,14 @@ export function NearView({ rover, data, near }: Props) {
             Map: choose the search point
           </h2>
           <div class="mp-tools" role="toolbar" aria-label="Map controls">
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-label="Zoom out"
-              onClick={() => zoomBy(1 / 1.6)}
-            >
-              −
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-label="Zoom in"
-              onClick={() => zoomBy(1.6)}
-            >
-              +
-            </button>
+            <ZoomButtons
+              class="mp-zoom"
+              canIn={canIn}
+              canOut={canOut}
+              onIn={() => zoomBy(1.6)}
+              onOut={() => zoomBy(1 / 1.6)}
+              title={{ in: "Maximum zoom", out: "Minimum zoom: the view is about 200 km wide" }}
+            />
             <button class="btn btn-sm" type="button" onClick={() => setView(fitView(bounds, W, H))}>
               Whole route
             </button>
@@ -476,6 +475,13 @@ export function NearView({ rover, data, near }: Props) {
             >
               Zoom to circle
             </button>
+            <Link
+              class="btn btn-sm"
+              href={marsHref}
+              title="Open the whole-planet map centred on this view"
+            >
+              Whole Mars
+            </Link>
             <div class="mp-legend" role="group" aria-label="Legend">
               <span>
                 <i class="lg-route" />
@@ -650,6 +656,12 @@ export function NearView({ rover, data, near }: Props) {
                   : " ")}
             </span>
             <span class="spacer" />
+            {!canOut && (
+              <span>
+                Zoomed out as far as this map goes (view about 200 km wide). “Whole Mars” shows the
+                planet.
+              </span>
+            )}
             <span>
               {showBasemap ? "Background: orbital imagery." : "Plain background: no imagery."} Drag
               to pan; click the map, then scroll to zoom.

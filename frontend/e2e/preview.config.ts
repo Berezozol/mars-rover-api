@@ -24,6 +24,8 @@ export default defineConfig({
     "basemap.spec.ts",
     "near-basemap.spec.ts",
     "global-basemap.spec.ts",
+    "route-map-zoom.spec.ts",
+    "mars.spec.ts",
     "inline-units.spec.ts",
   ],
   use: { ...base.use, baseURL: "http://127.0.0.1:4173" },

@@ -20,6 +20,8 @@ const routesFile = (): Plugin => ({
 // Dev only: serves /tiles/* from the locally built basemaps when they exist (else 404): the rover
 // layers and, as a second root, the global layer `mars`.
 const tileRoots = [
+  // Another tree to look at first, e.g. a new version before it is published.
+  ...(process.env.SOL_INDEX_TILES ? [resolve(process.env.SOL_INDEX_TILES)] : []),
   resolve(__dirname, "../data/basemap/out/tiles"),
   resolve(__dirname, "../data/basemap/global/out/tiles"),
 ];

@@ -249,6 +249,9 @@ export function Layout({ route, pathname, children }: Props) {
             <Link href="/search" aria-current={cur("search")} title="Search photos across rovers">
               Search
             </Link>
+            <Link href="/mars" aria-current={cur("mars")} title="Pan across the whole planet">
+              Mars
+            </Link>
             <DataMenu route={route} />
             <Link
               href="/stats"

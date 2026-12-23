@@ -7,6 +7,7 @@ import { BasemapCredit, Halo, HoverRing } from "../components/MapBits";
 import { NearView } from "../components/NearView";
 import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
+import { ZoomButtons } from "../components/ZoomButtons";
 import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { loadedCredits, planBasemap } from "../lib/basemap";
@@ -25,9 +26,9 @@ import {
   gridLon,
   latLabel,
   lonLabel,
+  lowPpu,
   M_PER_DEG,
   metres,
-  minPpu,
   nearestStop,
   niceStep,
   pathData,
@@ -38,11 +39,15 @@ import {
   scaleLabel,
   stopsInRange,
   unproject,
+  WHOLE_MARS_Z,
   zoomAt,
+  zoomLimits,
   type Prepared,
   type View,
 } from "../lib/mapgeo";
+import { landingOf } from "../lib/landingSites";
 import { findStop, mapHref, stopPhotosHref } from "../lib/maplinks";
+import { marsQuery } from "../lib/marsView";
 import {
   groupByStop,
   MATCH_TEXT,
@@ -58,6 +63,12 @@ import { useBasemap } from "../lib/useBasemap";
 import { useMapWheel } from "../lib/useMapWheel";
 
 const LIST_PAGE = 8;
+const ZOOM_LIMIT_TITLES = {
+  in: "Maximum zoom",
+  out: "Minimum zoom: the view is about 200 km wide",
+};
+const ZOOM_OUT_NOTE =
+  "Zoomed out as far as this map goes (view about 200 km wide). “Whole Mars” shows the planet.";
 const intParam = (v: string | null): number | null =>
   v !== null && /^\d+$/.test(v) ? Number(v) : null;
 
@@ -289,6 +300,11 @@ function MapData({
     [unavailable, traverse, location],
   );
   if (!prepared) {
+    // No route to centre on: "Whole Mars" goes to where this rover landed.
+    const landing = landingOf(rover.id);
+    const marsHref = landing
+      ? `/mars${marsQuery({ lat: landing.lat, lon: landing.lon, z: WHOLE_MARS_Z })}`
+      : "/mars";
     return (
       <section class="card mp-card" aria-label="Route map">
         <div class="mp-wrap">
@@ -313,9 +329,14 @@ function MapData({
                   </p>
                 </>
               )}
-              <Link class="btn btn-primary btn-sm" href={`/rovers/${rover.id}`}>
-                Browse {rover.name} photos
-              </Link>
+              <div class="row" style={{ justifyContent: "center" }}>
+                <Link class="btn btn-primary btn-sm" href={`/rovers/${rover.id}`}>
+                  Browse {rover.name} photos
+                </Link>
+                <Link class="btn btn-sm" href={marsHref}>
+                  Whole Mars
+                </Link>
+              </div>
             </div>
           </div>
         </div>
@@ -422,7 +443,7 @@ function RouteMapView({
     setToText(to === null ? "" : String(to));
   }
 
-  const lowZoom = (v: View) => minPpu(bounds, v.W, v.H) * 0.6;
+  const lowZoom = (v: View) => lowPpu(bounds, v.W, v.H, kx);
   const fitRange = (v: View, list: { w: Waypoint }[]): View => {
     const b = boundsOf(
       list.map((o) => o.w),
@@ -692,6 +713,12 @@ function RouteMapView({
     }
     return lines;
   }, [view, kx, W, H]);
+  const { canIn, canOut } = zoomLimits(view, lowZoom(view));
+  // "Whole Mars" opens the planet map at the last stop (the landing site when there are no stops).
+  const marsAt = last ?? landingOf(rover.id);
+  const marsHref = marsAt
+    ? `/mars${marsQuery({ lat: marsAt.lat, lon: marsAt.lon, z: WHOLE_MARS_Z })}`
+    : "/mars";
   const bar = scaleBar(view.ppu);
   const { km: barKm, px: barPx } = bar;
   const shownLabels = useMemo(() => {
@@ -757,22 +784,14 @@ function RouteMapView({
               Route map
             </h2>
             <div class="mp-tools mp-tools-route" role="toolbar" aria-label="Map controls">
-              <button
-                class="btn btn-sm btn-icon"
-                type="button"
-                aria-label="Zoom out"
-                onClick={() => zoomBy(1 / 1.6)}
-              >
-                −
-              </button>
-              <button
-                class="btn btn-sm btn-icon"
-                type="button"
-                aria-label="Zoom in"
-                onClick={() => zoomBy(1.6)}
-              >
-                +
-              </button>
+              <ZoomButtons
+                class="mp-zoom"
+                canIn={canIn}
+                canOut={canOut}
+                onIn={() => zoomBy(1.6)}
+                onOut={() => zoomBy(1 / 1.6)}
+                title={ZOOM_LIMIT_TITLES}
+              />
               <button
                 class="btn btn-sm"
                 type="button"
@@ -816,6 +835,19 @@ function RouteMapView({
                   Latest
                 </span>
               </button>
+              <Link
+                class="btn btn-sm"
+                href={marsHref}
+                aria-label="Whole Mars"
+                title="Open the whole-planet map centred on the rover’s last stop"
+              >
+                <span class="lbl-full" aria-hidden="true">
+                  Whole Mars
+                </span>
+                <span class="lbl-short" aria-hidden="true">
+                  Mars
+                </span>
+              </Link>
             </div>
             <div
               class="mp-wrap"
@@ -1055,6 +1087,7 @@ function RouteMapView({
                 {live || " "}
               </span>
               <span class="spacer" />
+              {!canOut && <span>{ZOOM_OUT_NOTE}</span>}
               {hasSamples && showSamples && (
                 <span id="smp-foot">
                   ▲ {placed} sample{placed === 1 ? "" : "s"} shown at {groups.length} stop

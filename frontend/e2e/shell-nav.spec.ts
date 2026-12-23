@@ -196,16 +196,17 @@ test.describe("shell AC-1 the header", () => {
     "/rovers/curiosity/map",
     "/no-such-page",
   ]) {
-    test(`shell AC-1 ${url}: Rovers, Search, Data, Stats, Status, API docs and nothing else`, async ({
+    test(`shell AC-1 ${url}: Rovers, Search, Mars, Data, Stats, Status, API docs and nothing else`, async ({
       page,
     }) => {
       await page.goto(url);
       await expect(header(page)).toBeVisible();
       const items = await itemNames(header(page));
-      expect(items).toHaveLength(6);
-      expect(items.map((t, i) => (i === 2 ? t.replace(/\s.*$/, "") : t))).toEqual([
+      expect(items).toHaveLength(7);
+      expect(items.map((t, i) => (i === 3 ? t.replace(/\s.*$/, "") : t))).toEqual([
         "Rovers",
         "Search",
+        "Mars",
         "Data",
         "Stats",
         "Status",

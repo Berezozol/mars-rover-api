@@ -42,6 +42,38 @@
 .mp-tools .btn {
   min-width: 40px;
 }
+.mp-zoom {
+  display: flex;
+  gap: var(--s2);
+}
+.mp-zoom button {
+  min-width: 40px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.mp-zoom button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.mp-zoom button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .mp-zoom button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* 44 px buttons in a toolbar that stays about 52 px high. */
+  .mp-tools {
+    padding-block: 3px;
+  }
+}
 .mp-tools-route .lbl-short {
   display: none;
 }
@@ -56,8 +88,8 @@
     padding-inline: var(--s2);
     white-space: nowrap;
   }
-  .mp-tools-route .btn-icon {
-    min-width: 36px;
+  .mp-tools-route .mp-zoom {
+    gap: var(--s1, 4px);
   }
   .mp-tools-route .lbl-full {
     display: none;

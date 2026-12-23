@@ -16,8 +16,11 @@ Tiles: out/tiles/{z}/{x}/{y}.webp (x = column, y = band row), as in /tiles/v{N}/
 Tone: 8 bit = clip(rint(1 + 254*(phys - lo)/(hi - lo)), 1, 255), 0 = no data (written transparent, never
 black). THEMIS is the base under CTX at every level: z <= 6 over the whole globe, z 7-8 only in the bands
 of the CTX belt (fills CTX holes and the parts beyond +-30 degrees, stretched from 100 m, bilinear). CTX
-fades out over 29..30 degrees latitude. Histogram matching of THEMIS to CTX is not done yet (identity
-unless tone.json has "themis_lut") [unverified].
+fades out over 29..30 degrees latitude.
+Tone of THEMIS (stage 25, ADR-4): tone.json "themis_sectors" = gain/offset per 5x5 degree cell of the CTX belt
+(global_basemap_verify.py themis-sectors), bilinear per pixel, beyond +-30 faded to identity over fade_deg.
+CTX hole edges (stage 25, ADR-5): CTX alpha ramps 0..1 over HOLE_RAMP_PX pixels of the current level inward from
+a hole (CTX is read with a HOLE_MARGIN_PX margin so the ramp does not break at chunk edges).
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -43,6 +47,8 @@ import global_basemap_grid as grid  # noqa: E402
 DEFAULT_DATA = ROOT / "data" / "basemap" / "global"
 STOP_NAME = "STOP"  # file in --root: a run that sees it is incomplete (INCOMPLETE line, exit 3)
 MAX_PARTS = 99  # part names end with a two-digit number
+HOLE_RAMP_PX = 8  # ADR-5: CTX alpha 0 -> 1 over this many pixels inward from a hole edge
+HOLE_MARGIN_PX = 16  # CTX is read with this margin around a chunk (ramp is not cut at chunk edges)
 READ_RETRIES = 3
 READ_RETRY_PAUSE_S = 2
 IMAGE = (
@@ -65,6 +71,9 @@ PARAMS = {
     "col_chunk": COL_CHUNK,
     "tile_px": grid.TILE_PX,
     "fade_deg": [29.0, 30.0],
+    "themis_tone": "tone.json themis_sectors: gain/offset per cell, bilinear, identity beyond +-(30 + fade_deg)",
+    "ctx_hole_ramp_px": HOLE_RAMP_PX,
+    "ctx_hole_margin_px": HOLE_MARGIN_PX,
     "alpha": "RGBA only in tiles with no-data pixels; RGB under no-data = mean of the valid pixels",
 }
 # Credit texts (spec 6.2, edition of 2026-12-15): no resolution limits, CTX while the view meets the
@@ -108,11 +117,40 @@ def bands_for(z: int, bbox: tuple[float, float, float, float] | None) -> list[in
     ]
 
 
-def params_record() -> dict:
-    return {"image": IMAGE, **PARAMS}
+def combine_rc(codes: list[int], stopped: bool) -> int:
+    """Exit code of a tiling run from the exit codes of its workers (AC-18).
+
+    A code outside {0, 3} (a real failure) outranks 3 ("not finished"); of several such codes the largest
+    wins. 3 is returned when a worker stopped or the STOP file is there; otherwise 0.
+    """
+    failures = [c for c in codes if c not in (0, 3)]
+    if failures:
+        return max(failures)
+    return 3 if stopped or 3 in codes else 0
+
+
+def params_record(root: Path | None = None) -> dict:
+    """Image + parameters of a build; with root also the hash and layout of its tone.json (AC-24)."""
+    rec: dict = {"image": IMAGE, **PARAMS}
+    tone_p = root / "tone.json" if root else None
+    if tone_p is not None and tone_p.exists():
+        rec["tone_sha256"] = sha_file(tone_p)
+        sec = json.loads(tone_p.read_text()).get("themis_sectors")
+        if sec:
+            rec["themis_sectors"] = {
+                k: sec[k]
+                for k in ("cell_deg", "fade_deg", "edge_strip_deg", "rows", "cols", "source")
+                if k in sec
+            }
+    return rec
 
 
 def cmd_tile(a: argparse.Namespace) -> int:
+    # ramp weights must never overwrite real tiles; the name is compared as Windows resolves it
+    if getattr(a, "debug_ramp", False) and a.out_dir.rstrip(". ").lower() == "out":
+        raise SystemExit(
+            "--debug-ramp needs its own --out-dir (not 'out'): it writes weights as tiles"
+        )
     ys = bands_for(a.z, tuple(a.bbox) if a.bbox else None)
     if a.themis and a.z <= THEMIS_MAX_Z:
         ys = list(range(grid.n_rows(a.z)))
@@ -122,7 +160,7 @@ def cmd_tile(a: argparse.Namespace) -> int:
     # AC-9: the image and the parameters of the build, next to the tiles
     (out / "build.json").write_text(
         json.dumps(
-            {"updated": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), **params_record()},
+            {"updated": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), **params_record(a.root)},
             indent=1,
         )
         + "\n",
@@ -140,16 +178,18 @@ def cmd_tile(a: argparse.Namespace) -> int:
             args += ["--quads", *a.quads]
         if a.themis:
             args += ["--themis"]
+        if getattr(a, "debug_ramp", False):
+            args += ["--debug-ramp"]
         cmd = ["docker", "run", "--rm", "--network", "none", "-e", "GDAL_CACHEMAX=1024"]
         cmd += ["-v", f"{a.root}:/d", "-v", f"{ROOT / 'scripts'}:/job:ro", IMAGE]
         cmd += ["python3", "/job/global_basemap_build.py", "--in-container", *args]
         procs.append(subprocess.Popen(cmd, env=dict(os.environ, MSYS_NO_PATHCONV="1")))
-    rc = max((p.wait() for p in procs), default=0)
-    if (a.root / STOP_NAME).exists():
-        print(
-            f"INCOMPLETE z={a.z}: {a.root / STOP_NAME} exists, run stopped; run the command again"
-        )
-        return rc or 3
+    codes = [p.wait() for p in procs]
+    stopped = (a.root / STOP_NAME).exists()
+    rc = combine_rc(codes, stopped)
+    if rc != 0:  # AC-19: a failed or stopped worker is never a silent success
+        why = f"{a.root / STOP_NAME} exists, run stopped" if stopped else "a worker failed"
+        print(f"INCOMPLETE z={a.z}: {why} (worker exit codes {codes}); run the command again")
     return rc
 
 
@@ -351,16 +391,60 @@ def cmd_archive(a: argparse.Namespace) -> int:
         print(f"archive refused: base {m.get('base')!r} is not v<N>/mars")
         return 1
     version = int(mt.group(1))
-    parts = out / "parts"
-    parts.mkdir(exist_ok=True)
-    for old in parts.iterdir():  # only parts of this build go into the directory
-        if old.is_file():
-            old.unlink()
+    parts, old = out / "parts", out / "parts.old"
+    # an interrupted swap leaves parts.old as the only complete set
+    if old.exists() and not parts.exists():
+        old.rename(parts)
     files = sorted(
         (out / "tiles").rglob("*.webp"),
         key=lambda p: (int(p.parent.parent.name), int(p.parent.name), int(p.stem)),
     )
     limit = a.part_mb * 1024 * 1024
+    # AC-20: refuse before writing anything (same greedy rule as the loop below), parts/ stays as it was
+    need, acc = 0, 0
+    for p in files:
+        if need == 0 or acc >= limit:
+            need, acc = need + 1, 0
+        acc += p.stat().st_size
+    if need > MAX_PARTS:
+        print(
+            f"archive refused: {need} parts, at most {MAX_PARTS} (names end with -NN); "
+            f"raise --part-mb (now {a.part_mb})"
+        )
+        return 1
+    tmp = out / "parts.tmp"  # the new set is built here and replaces parts/ only when complete
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir()
+    try:
+        idx, count = _write_parts(tmp, files, out, version, limit, desc_bytes)
+        if idx > MAX_PARTS:
+            print(f"archive refused: {idx} parts, at most {MAX_PARTS}")
+            shutil.rmtree(tmp)
+            return 1
+        if old.exists():
+            shutil.rmtree(old)
+        if parts.exists():
+            parts.rename(old)
+        try:
+            tmp.rename(parts)
+        except BaseException:
+            if old.exists() and not parts.exists():
+                old.rename(parts)
+            raise
+        if old.exists():
+            shutil.rmtree(old)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    print(f"{idx} parts, {count} tiles -> {parts}")
+    return 0
+
+
+def _write_parts(
+    dest: Path, files: list[Path], out: Path, version: int, limit: int, desc_bytes: bytes
+) -> tuple[int, int]:
+    """Writes tiles-v{N}-mars-NN.tar parts and MANIFEST.sha256 into dest; returns (parts, tiles)."""
     idx, size, tf = 0, 0, None
     names: list[str] = []
     sums: list[str] = []  # lines of v{N}/SHA256SUMS, paths relative to v{N}/
@@ -370,7 +454,7 @@ def cmd_archive(a: argparse.Namespace) -> int:
         idx += 1
         size = 0
         names.append(f"tiles-v{version}-mars-{idx:02d}.tar")
-        return tarfile.open(parts / names[-1], "w", format=tarfile.GNU_FORMAT)  # noqa: SIM115
+        return tarfile.open(dest / names[-1], "w", format=tarfile.GNU_FORMAT)  # noqa: SIM115
 
     for p in files:
         if tf is None or size >= limit:
@@ -383,30 +467,20 @@ def cmd_archive(a: argparse.Namespace) -> int:
         size += p.stat().st_size
     if tf is None:
         tf = new_part()
-    if idx > MAX_PARTS:
-        tf.close()
-        for name in names:
-            (parts / name).unlink(missing_ok=True)
-        print(
-            f"archive refused: {idx} parts, at most {MAX_PARTS} (names end with -NN); "
-            f"raise --part-mb (now {a.part_mb})"
-        )
-        return 1
     _tar_add(tf, f"tiles/v{version}/SHA256SUMS", ("\n".join(sums) + "\n").encode())
     _tar_add(tf, "tiles/mars.json", desc_bytes)
     tf.close()
     lines = []
     for name in names:
         h = hashlib.sha256()
-        with (parts / name).open("rb") as f:
+        with (dest / name).open("rb") as f:
             for blk in iter(lambda: f.read(1 << 20), b""):
                 h.update(blk)
         lines.append(f"{h.hexdigest()}  {name}")
-    (parts / "MANIFEST.sha256").write_bytes(
+    (dest / "MANIFEST.sha256").write_bytes(
         ("\n".join(lines) + "\n").encode()
     )  # LF only, also on Windows
-    print(f"{idx} parts, {len(sums)} tiles -> {parts}")
-    return 0
+    return idx, len(sums)
 
 
 # ------------------------------------------------------------------------------ in container
@@ -423,6 +497,7 @@ def c_main(argv: list[str]) -> int:
     ap.add_argument("--bbox", nargs=4, type=float)
     ap.add_argument("--quads", nargs="*")
     ap.add_argument("--themis", action="store_true")
+    ap.add_argument("--debug-ramp", action="store_true")
     ap.add_argument("--out-dir", default="out")
     a = ap.parse_args(argv)
     d = Path("/d")
@@ -565,6 +640,68 @@ def retry_read(gdal, src, kw):  # noqa: ANN001, ANN201
             time.sleep(READ_RETRY_PAUSE_S)
 
 
+def sector_fields(sec: dict, lat, lon):  # noqa: ANN001, ANN201
+    """Gain and offset of THEMIS tone at pixel rows (lat) and columns (lon): (len(lat), len(lon)) float32.
+
+    sec = tone.json themis_sectors: gain/offset grids; rows run north to south between the latitudes
+    row_edges (a 1-degree strip at each belt edge, then cell_deg cells), columns are cell_deg wide from 0 E.
+    Bilinear between cell centres (wraps in longitude, clamps beyond the edge rows); beyond +-30 the
+    correction fades linearly to identity (gain 1, offset 0) over fade_deg.
+    """
+    import numpy as np  # noqa: PLC0415
+
+    cell = float(sec["cell_deg"])
+    gain, offs = np.asarray(sec["gain"], np.float32), np.asarray(sec["offset"], np.float32)
+    rows, cols = gain.shape
+    edges = np.asarray(sec["row_edges"], np.float64)
+    centres = (edges[:-1] + edges[1:]) / 2.0
+    fc = (np.asarray(lon, np.float64) % 360.0) / cell - 0.5
+    c0f = np.floor(fc)
+    f = (fc - c0f).astype(np.float32)
+    c0 = c0f.astype(np.int64) % cols
+    c1 = (c0 + 1) % cols
+    gr = gain[:, c0] * (1 - f) + gain[:, c1] * f  # (rows, W)
+    br = offs[:, c0] * (1 - f) + offs[:, c1] * f
+    fr = np.interp(-np.asarray(lat, np.float64), -centres, np.arange(rows, dtype=np.float64))
+    r0 = np.minimum(np.floor(fr).astype(np.int64), rows - 1)
+    r1 = np.minimum(r0 + 1, rows - 1)
+    fv = (fr - r0).astype(np.float32)[:, None]
+    g = gr[r0] * (1 - fv) + gr[r1] * fv
+    b = br[r0] * (1 - fv) + br[r1] * fv
+    fade = max(float(sec["fade_deg"]), 1e-6)
+    w = np.clip(1.0 - np.maximum(np.abs(np.asarray(lat)) - 30.0, 0.0) / fade, 0.0, 1.0)
+    w = w.astype(np.float32)[:, None]
+    return 1.0 + w * (g - 1.0), w * b
+
+
+def _dilate(m, box: bool):  # noqa: ANN001, ANN202
+    out = m.copy()
+    out[1:] |= m[:-1]
+    out[:-1] |= m[1:]
+    out[:, 1:] |= m[:, :-1]
+    out[:, :-1] |= m[:, 1:]
+    if box:
+        out[1:, 1:] |= m[:-1, :-1]
+        out[1:, :-1] |= m[:-1, 1:]
+        out[:-1, 1:] |= m[1:, :-1]
+        out[:-1, :-1] |= m[1:, 1:]
+    return out
+
+
+def hole_ramp(holes, ramp_px: int):  # noqa: ANN001, ANN201
+    """CTX weight 0..1 by distance (octagonal, px) from hole pixels: 0 in a hole, k/ramp_px at distance k, 1 from ramp_px on."""
+    import numpy as np  # noqa: PLC0415
+
+    w = np.ones(holes.shape, np.float32)
+    w[holes] = 0.0
+    cover = holes
+    for k in range(1, ramp_px):
+        nxt = _dilate(cover, box=bool(k % 2 == 0))
+        w[nxt & ~cover] = k / ramp_px
+        cover = nxt
+    return w
+
+
 def c_tile(gdal, d: Path, a: argparse.Namespace) -> int:  # noqa: ANN001
     import numpy as np  # noqa: PLC0415
 
@@ -587,6 +724,7 @@ def c_tile(gdal, d: Path, a: argparse.Namespace) -> int:  # noqa: ANN001
         if "themis_lut" in tone
         else np.arange(256, dtype=np.uint8)
     )
+    sectors = tone.get("themis_sectors")
     bbox = a.bbox or [0.0, -90.0, 360.0, 90.0]
     # what a band depends on: a marker with other inputs is not trusted, the band is cut again
     inputs = {
@@ -624,18 +762,52 @@ def c_tile(gdal, d: Path, a: argparse.Namespace) -> int:  # noqa: ANN001
             kw = {"format": "MEM", "outputBounds": [c0 * tw, bot, (c1 + 1) * tw, top], "width": n * grid.TILE_PX,
                   "height": grid.TILE_PX, "resampleAlg": "average", "outputType": gdal.GDT_Byte,
                   "srcNodata": 0, "dstNodata": 0, "warpMemoryLimit": 1024, "multithread": False}  # fmt: skip
-            ctx = (
-                retry_read(gdal, vrt_ctx, kw)
-                if vrt_ctx
-                else np.zeros((grid.TILE_PX, n * grid.TILE_PX), np.uint8)
-            )
+            pxw, pxh = tw / grid.TILE_PX, grid.dlat(z)
+            m = HOLE_MARGIN_PX if (vrt_ctx is not None and vrt_th is not None) else 0
+            if m:  # CTX with a margin: the hole ramp is not cut at chunk edges (same pixel grid, shifted)
+                kwm = {**kw, "outputBounds": [c0 * tw - m * pxw, bot - m * pxh, (c1 + 1) * tw + m * pxw, top + m * pxh],
+                       "width": n * grid.TILE_PX + 2 * m, "height": grid.TILE_PX + 2 * m}  # fmt: skip
+                ctx_m = retry_read(gdal, vrt_ctx, kwm)
+                ctx = ctx_m[m:-m, m:-m]
+            else:
+                ctx = (
+                    retry_read(gdal, vrt_ctx, kw)
+                    if vrt_ctx
+                    else np.zeros((grid.TILE_PX, n * grid.TILE_PX), np.uint8)
+                )
+            debug_img = None
             if vrt_th is not None:
                 th = retry_read(gdal, vrt_th, {**kw, "resampleAlg": th_alg})
-                base = np.where(th > 0, lut[th], 0)
                 lat = top - (np.arange(grid.TILE_PX) + 0.5) * grid.dlat(z)
+                lon = c0 * tw + (np.arange(n * grid.TILE_PX) + 0.5) * pxw
+                base_v = lut[th].astype(np.float32)
+                if sectors:  # ADR-4: THEMIS tone to CTX by cell gain/offset
+                    gg, bb = sector_fields(sectors, lat, lon)
+                    base_v = np.clip(np.rint(gg * base_v + bb), 1, 255)
+                base = np.where(th > 0, base_v, 0).astype(np.uint8)
                 wgt = np.clip(30.0 - np.abs(lat), 0.0, 1.0)[:, None]
+                if m and ctx.any():  # ADR-5: ramp of CTX weight inward from hole edges
+                    latm = top + (m - np.arange(grid.TILE_PX + 2 * m) - 0.5) * pxh
+                    lonm = c0 * tw + (np.arange(n * grid.TILE_PX + 2 * m) - m + 0.5) * pxw
+                    holes = ctx_m == 0
+                    holes[(np.abs(latm) >= 30.0)] = (
+                        False  # belt edge: the 29..30 fade does that job
+                    )
+                    holes[:, (lonm < 0.0) | (lonm >= 360.0)] = (
+                        False  # no CTX beyond the planet seam
+                    )
+                    rw = hole_ramp(holes, HOLE_RAMP_PX)[m:-m, m:-m] if holes.any() else 1.0
+                    wgt = wgt * rw
+                    if (
+                        a.debug_ramp
+                    ):  # analysis only (own --out-dir): the CTX weight itself as 8 bit
+                        img = np.where(ctx > 0, 1 + np.rint(254 * rw), 1).astype(np.uint8)
+                        img = np.broadcast_to(img, ctx.shape) if img.ndim == 0 else img
+                        debug_img = img
                 mix = np.rint(wgt * ctx + (1 - wgt) * base)
                 img = np.where(ctx > 0, np.where(base > 0, mix, ctx), base).astype(np.uint8)
+                if a.debug_ramp:
+                    img = debug_img if debug_img is not None else np.full(ctx.shape, 255, np.uint8)
             else:
                 img = ctx
             for i in range(n):
@@ -671,6 +843,11 @@ def main() -> int:
     t.add_argument("--workers", type=int, default=4)
     t.add_argument("--quads", nargs="*")
     t.add_argument("--themis", action="store_true")
+    t.add_argument(
+        "--debug-ramp",
+        action="store_true",
+        help="write the CTX ramp weight as tiles (analysis, own --out-dir)",
+    )
     m = sub.choices["manifest"]
     m.add_argument("--version", type=int, required=True)
     m.add_argument("--out")

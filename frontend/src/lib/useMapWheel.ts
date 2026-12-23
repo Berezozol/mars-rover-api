@@ -4,12 +4,13 @@
 import type { RefObject } from "preact";
 import type { StateUpdater } from "preact/hooks";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { zoomAt, type View } from "./mapgeo";
+import { MAX_PPU, zoomAt, type View } from "./mapgeo";
 
 export function useMapWheel(
   mapRef: RefObject<HTMLElement | null>,
   setView: (u: StateUpdater<View>) => void,
   lowZoom: (v: View) => number,
+  highZoom = MAX_PPU,
 ): boolean {
   const [active, setActive] = useState(false);
   const activeRef = useRef(false);
@@ -58,12 +59,16 @@ export function useMapWheel(
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey || activeRef.current)) return;
       if (e.deltaY === 0) return;
+      // A panel over the map scrolls its own content.
+      if (e.target instanceof Element && e.target.closest("[data-own-wheel]")) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
       // Normalise to px (line x16, page x map height); the step follows the magnitude.
       const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1);
       const f = Math.min(2, Math.max(0.5, Math.exp(-dy * 0.002)));
-      setView((v) => zoomAt(v, f, e.clientX - r.left, e.clientY - r.top, lowRef.current(v)));
+      setView((v) =>
+        zoomAt(v, f, e.clientX - r.left, e.clientY - r.top, lowRef.current(v), highZoom),
+      );
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);

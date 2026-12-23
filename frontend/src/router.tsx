@@ -295,6 +295,7 @@ export type RouteMatch =
   | { name: "data" }
   | { name: "dataSet"; set: DataSet }
   | { name: "search" }
+  | { name: "mars" }
   | { name: "stats" }
   | { name: "status" }
   | { name: "keys" }
