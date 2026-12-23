@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.apikeys import (
     IDENTITY_SCOPE_KEY,
-    ApiKeyResolver,
     RateIdentity,
     extract_api_key,
     rate_identity,
@@ -31,6 +30,7 @@ from app.api.v2.keys import REQUEST_ERRORS, queue_mail, signup_service
 from app.api.v2.schemas import ErrorResponse
 from app.core.errors import AccountBlocked, ApiKeyRequired, ApiKeyRevoked, InvalidApiKey
 from app.db.session import get_session
+from app.services.api_key_resolver import ApiKeyResolver
 from app.services.api_keys import MAX_ID, ApiKeyService
 
 router = APIRouter(prefix="/account", tags=["account"])

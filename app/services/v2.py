@@ -28,6 +28,7 @@ from app.core.errors import (
     UpstreamUnavailable,
     ValidationAppError,
 )
+from app.core.mast import MastAngles
 from app.core.overload import HeavyQueryGate
 from app.db.models import Camera, IngenuityFlight, Photo, Rover, SolSummary
 from app.repositories import flights as flights_repo
@@ -37,9 +38,10 @@ from app.repositories import samples as samples_repo
 from app.repositories.photos import DEFAULT_SORT, NearStop, PhotoFilter, PhotoSort
 from app.services.locations import PhotoLocation, photo_location
 from app.services.rover_lookup import _ROVER_SLUG_RE, find_rover
+from app.services.rows import PhotoRow
 from app.sources import photo_meta as meta_parser
 from app.sources.locations import LOCATION_MISSIONS
-from app.sources.photo_meta import LocalTime, MastAngles
+from app.sources.photo_meta import LocalTime
 from app.sources.registry import SYNCABLE_ROVERS
 from app.sources.samples import SAMPLES_ROVER
 from app.sources.urls import safe_media_url
@@ -176,7 +178,7 @@ class PhotoMeta:
     mast: MastAngles | None
 
 
-def photo_meta(photo: Photo) -> PhotoMeta:
+def photo_meta(photo: PhotoRow) -> PhotoMeta:
     extra = photo.extra or {}
     size = meta_parser.frame_size(photo.rover_id, extra)
     width, height = size if size is not None else (None, None)

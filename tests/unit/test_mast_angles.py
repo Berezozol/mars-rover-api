@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from app.sources.photo_meta import MastAngles, mast_angles
+from app.core.mast import MastAngles
+from app.sources.photo_meta import mast_angles
 
 pytestmark = pytest.mark.unit
 

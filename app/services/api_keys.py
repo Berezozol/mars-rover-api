@@ -14,7 +14,6 @@ from email.utils import parseaddr
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.apikeys import ApiKeyResolver
 from app.core.apikeys import generate_api_key, hash_api_key, key_prefix
 from app.core.config import Settings
 from app.core.errors import AccountBlocked, InvalidParam, KeyLimitReached, NotFoundError
@@ -22,6 +21,7 @@ from app.db.models import ApiAccount, ApiKey
 from app.repositories import api_keys as repo
 from app.repositories._common import AnyRow
 from app.repositories.api_keys import USAGE_DAYS
+from app.services.api_key_resolver import ApiKeyResolver
 from app.services.v2 import PageRequest
 
 logger = logging.getLogger(__name__)

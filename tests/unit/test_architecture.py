@@ -17,20 +17,20 @@ ROOT = APP_DIR.parent
 
 # Frozen current violations: "rule" -> {relative posix file -> set of imported modules}.
 # The list may only shrink: a new violation fails, and so does an entry that no longer applies.
-KNOWN_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
+# AC-31: no entries for the "api" and "services" rules remain.
+KNOWN_EXCEPTIONS: dict[str, dict[str, set[str]]] = {}
+
+# Exceptions that are decided by the owner and stay. A new entry needs an edit of
+# ALLOWED_PERMANENT_FILES below as well (AC-31).
+PERMANENT_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
     "httpx": {
-        # owner decision pending: alerts are not an upstream source?
+        # owner decision 2026-12-17: Telegram alerts are not an upstream source
         "app/services/alerts.py": {"httpx"},
     },
-    "api": {
-        "app/api/apikeys.py": {"app.repositories"},
-        "app/api/v2/schemas.py": {"app.db.models", "app.sources.photo_meta"},
-    },
-    "services": {
-        "app/services/api_keys.py": {"app.api.apikeys"},
-        "app/services/signup_guard.py": {"app.api.v2.key_schemas"},
-    },
 }
+
+# Explicit list of files allowed in PERMANENT_EXCEPTIONS.
+ALLOWED_PERMANENT_FILES = {"app/services/alerts.py"}
 
 # rule -> (path prefix, forbidden module prefixes)
 LAYER_FORBIDDEN: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -102,15 +102,32 @@ def _fmt(items: dict[str, list[str]]) -> str:
 
 
 def _check_exceptions(rule: str, actual: dict[str, set[str]]) -> None:
-    known = KNOWN_EXCEPTIONS.get(rule, {})
+    known: dict[str, set[str]] = {}
+    for table in (KNOWN_EXCEPTIONS, PERMANENT_EXCEPTIONS):
+        for f, m in table.get(rule, {}).items():
+            known[f] = known.get(f, set()) | m
     new = {f: sorted(m - known.get(f, set())) for f, m in actual.items() if m - known.get(f, set())}
     assert not new, "new architecture violations (file -> modules): " + _fmt(new)
     stale = {
         f: sorted(m - actual.get(f, set())) for f, m in known.items() if m - actual.get(f, set())
     }
-    assert not stale, "exceptions no longer needed, remove them from KNOWN_EXCEPTIONS: " + _fmt(
+    assert not stale, "exceptions no longer needed, remove them from the exception tables: " + _fmt(
         stale
     )
+
+
+def test_known_exceptions_have_no_api_or_services_entries():
+    """AC-31: the api and services rules are clean, no frozen exceptions."""
+    assert "api" not in KNOWN_EXCEPTIONS
+    assert "services" not in KNOWN_EXCEPTIONS
+    assert not any(KNOWN_EXCEPTIONS.values())
+
+
+def test_permanent_exceptions_list_only_allowed_files():
+    """AC-31: a new permanent exception requires editing this test."""
+    files = {f for table in PERMANENT_EXCEPTIONS.values() for f in table}
+    assert files == ALLOWED_PERMANENT_FILES
+    assert PERMANENT_EXCEPTIONS["httpx"] == {"app/services/alerts.py": {"httpx"}}
 
 
 def test_app_files_found_sanity():

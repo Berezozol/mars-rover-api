@@ -15,8 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.apikeys import ApiKeyResolver
 from app.core.config import Settings
+from app.services.api_key_resolver import ApiKeyResolver
 from app.services.api_keys import cleanup_api_keys
 from tests._apikeys import (
     IP_A,

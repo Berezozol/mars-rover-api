@@ -22,6 +22,7 @@ from app.api.v2.schemas import ErrorResponse, IssuedKeyOut
 from app.core.errors import InvalidChallenge, RateLimited
 from app.db.session import get_session
 from app.services.key_signup import KeySignupService
+from app.services.signup_guard import PowSolution
 
 router = APIRouter(prefix="/keys", tags=["keys"])
 
@@ -51,7 +52,8 @@ def _reject(request: Request, reason: str) -> None:
 
 def _check_pow(request: Request, pow: PowIn | None) -> str | None:
     try:
-        return request.app.state.pow_guard.check(pow)
+        solution = PowSolution(pow.challenge, pow.nonce) if pow is not None else None
+        return request.app.state.pow_guard.check(solution)
     except InvalidChallenge:
         _reject(request, "challenge")
         raise
@@ -95,8 +97,13 @@ async def queue_mail(request: Request, session: AsyncSession, purpose: str) -> M
 @router.get("/challenge", response_model=ChallengeOut)
 async def get_challenge(request: Request) -> ChallengeOut:
     """A proof-of-work challenge for one mail request (solve it, send it with the request)."""
-    challenge: ChallengeOut = request.app.state.pow_guard.issue()
-    return challenge
+    issued = request.app.state.pow_guard.issue()
+    return ChallengeOut(
+        challenge=issued.challenge,
+        algorithm=issued.algorithm,
+        difficulty=issued.difficulty,
+        expires_at=issued.expires_at,
+    )
 
 
 @router.post(

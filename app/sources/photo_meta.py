@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.core.mast import MastAngles
+
 _DIMENSION_RE = re.compile(r"^\((\d{1,6}),(\d{1,6})\)$", re.ASCII)
 _TIME_RE = re.compile(r"^(?:Sol-\d+M)?(\d{2}):(\d{2}):(\d{2})", re.ASCII)
 
@@ -33,14 +35,6 @@ def frame_size(rover_id: str, extra: Mapping[str, Any]) -> tuple[int, int] | Non
     if rover_id in _MER:
         return _positive_pair(extra.get("line_samples"), extra.get("lines"))
     return None
-
-
-@dataclass(frozen=True)
-class MastAngles:
-    """Camera pointing, degrees: azimuth in [0, 360), elevation in [-90, 90]; 0.01-rounded."""
-
-    azimuth: float
-    elevation: float
 
 
 _MAST_KEYS = {"curiosity": ("mast_az", "mast_el"), "perseverance": ("mastAz", "mastEl")}

@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 
 from app.api.apikeys import UNKNOWN_CLIENT, signup_network_key
-from app.api.v2.key_schemas import PowIn
 from app.core.config import Settings
 from app.core.errors import InvalidChallenge
 from app.services.signup_guard import (
     PowGuard,
+    PowSolution,
     make_challenge,
     pow_leading_zero_bits,
     verify_challenge,
@@ -49,9 +49,9 @@ def make_guard(
     raise AssertionError("PowGuard accepts neither a datetime nor a UNIX time as its clock")
 
 
-def solved(guard: PowGuard, difficulty: int = 4) -> PowIn:
+def solved(guard: PowGuard, difficulty: int = 4) -> PowSolution:
     task = guard.issue()
-    return PowIn(challenge=task.challenge, nonce=solve(task.challenge, difficulty))
+    return PowSolution(challenge=task.challenge, nonce=solve(task.challenge, difficulty))
 
 
 # --- AC-17: the bit count ---
@@ -82,12 +82,12 @@ def test_ac17_a_solved_task_is_valid_and_a_neighbouring_nonce_is_not() -> None:
     task = guard.issue()
     nonce = solve(task.challenge, 4)
 
-    rand = guard.check(PowIn(challenge=task.challenge, nonce=nonce))
+    rand = guard.check(PowSolution(challenge=task.challenge, nonce=nonce))
 
     assert isinstance(rand, str) and rand
     wrong = non_solution(task.challenge, 4, start=int(nonce) + 1)
     with pytest.raises(InvalidChallenge):
-        guard.check(PowIn(challenge=task.challenge, nonce=wrong))
+        guard.check(PowSolution(challenge=task.challenge, nonce=wrong))
 
 
 def test_ac17_check_has_no_side_effect_and_spend_works_once() -> None:
@@ -125,7 +125,7 @@ def test_ac17_a_changed_character_is_refused(index: int) -> None:
     changed = text[:at] + ("A" if text[at] != "A" else "B") + text[at + 1 :]
 
     with pytest.raises(InvalidChallenge):
-        guard.check(PowIn(challenge=changed, nonce=solve(changed, 1)))
+        guard.check(PowSolution(challenge=changed, nonce=solve(changed, 1)))
 
 
 @pytest.mark.parametrize(
@@ -187,7 +187,7 @@ def test_ac17_with_difficulty_0_nothing_is_checked() -> None:
     guard = make_guard(NOW, difficulty=0)
 
     assert guard.check(None) is None
-    assert guard.check(PowIn(challenge="not-a-task", nonce="1")) is None
+    assert guard.check(PowSolution(challenge="not-a-task", nonce="1")) is None
 
 
 # --- AC-17: verify_challenge on a fixed secret, time and task ---
@@ -200,7 +200,7 @@ def fixed_task(difficulty: int = 4) -> str:
     return make_challenge(SECRET, ISSUED, difficulty, FIXED_RAND)
 
 
-def verify(pow_: PowIn, now: datetime = NOW, difficulty: int = 4) -> str | None:
+def verify(pow_: PowSolution, now: datetime = NOW, difficulty: int = 4) -> str | None:
     return verify_challenge(SECRET, pow_, now, 600, difficulty)
 
 
@@ -208,14 +208,14 @@ def test_ac17_verify_challenge_accepts_the_known_nonce_and_refuses_a_wrong_one()
     task = fixed_task()
     nonce = solve(task, 4)
 
-    assert verify(PowIn(challenge=task, nonce=nonce)) is not None
+    assert verify(PowSolution(challenge=task, nonce=nonce)) is not None
     wrong = non_solution(task, 4, start=int(nonce) + 1)
-    assert verify(PowIn(challenge=task, nonce=wrong)) is None
+    assert verify(PowSolution(challenge=task, nonce=wrong)) is None
 
 
 def test_ac17_verify_challenge_is_deterministic() -> None:
     task = fixed_task()
-    pow_ = PowIn(challenge=task, nonce=solve(task, 4))
+    pow_ = PowSolution(challenge=task, nonce=solve(task, 4))
 
     assert verify(pow_) == verify(pow_)
 
@@ -232,7 +232,7 @@ def test_ac17_verify_challenge_refuses_an_issue_time_more_than_5_seconds_ahead(
     ahead: int, valid: bool
 ) -> None:
     task = make_challenge(SECRET, ISSUED + ahead, 4, FIXED_RAND)
-    pow_ = PowIn(challenge=task, nonce=solve(task, 4))
+    pow_ = PowSolution(challenge=task, nonce=solve(task, 4))
 
     assert (verify(pow_) is not None) is valid
 
@@ -246,7 +246,7 @@ def test_ac17_verify_challenge_refuses_an_issue_time_more_than_5_seconds_ahead(
 )
 def test_ac17_verify_challenge_refuses_a_task_older_than_the_ttl(age: int, valid: bool) -> None:
     task = fixed_task()
-    pow_ = PowIn(challenge=task, nonce=solve(task, 4))
+    pow_ = PowSolution(challenge=task, nonce=solve(task, 4))
 
     assert (verify(pow_, NOW + timedelta(seconds=age)) is not None) is valid
 

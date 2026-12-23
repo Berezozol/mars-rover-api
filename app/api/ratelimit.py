@@ -40,9 +40,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api.apikeys import (
     IDENTITY_SCOPE_KEY,
     UNKNOWN_CLIENT,
-    ApiKeyResolver,
     RateIdentity,
-    ResolvedKey,
     client_key,
     extract_api_key,
     rate_identity,
@@ -67,6 +65,7 @@ from app.core.errors import (
     rate_limited_headers,
 )
 from app.core.ratelimit import RateLimiter, RateState
+from app.services.api_key_resolver import ApiKeyResolver, ResolvedKey
 
 logger = logging.getLogger(__name__)
 

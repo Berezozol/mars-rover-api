@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from app.api.apikeys import ResolvedKey
+from app.services.api_key_resolver import ResolvedKey
 from tests._apikeys import (
     IP_A,
     SMALL_V1,

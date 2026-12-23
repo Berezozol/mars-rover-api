@@ -13,7 +13,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
 from app import __version__
-from app.api.apikeys import API_KEY_HEADER, ApiKeyResolver
+from app.api.apikeys import API_KEY_HEADER
 from app.api.backpressure import BackpressureMiddleware
 from app.api.caching import CachingMiddleware, VaryAcceptEncodingMiddleware
 from app.api.frontend import mount_frontend
@@ -45,6 +45,7 @@ from app.core.ratelimit import REQUEST_MAX_KEYS, SITE_MAX_KEYS, RateLimiter
 from app.db.session import create_engine, create_session_factory
 from app.services.admin import AdapterFactory, cancel_background
 from app.services.alerts import AlertMonitor, TelegramNotifier
+from app.services.api_key_resolver import ApiKeyResolver
 from app.services.api_keys import ApiKeyService, ApiKeyUsage
 from app.services.health import FreshnessCache
 from app.services.key_mail import KeyMailOutbox

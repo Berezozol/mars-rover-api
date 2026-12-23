@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal
 
-from app.api.v2.key_schemas import ChallengeOut, PowIn
 from app.core.config import Settings
 from app.core.errors import InvalidChallenge, InvalidParam, ServiceBusy
 from app.services.alerts import TelegramNotifier, signup_budget_message
@@ -36,7 +35,23 @@ RAND_BYTES = 16
 MAX_USED = 20_000
 REJECTION_REASONS = ("ip", "network", "challenge", "honeypot")
 
-Challenge = ChallengeOut
+
+@dataclass(frozen=True)
+class Challenge:
+    """An issued proof-of-work challenge."""
+
+    challenge: str
+    algorithm: Literal["sha256-leading-zero-bits"]
+    difficulty: int
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class PowSolution:
+    """A solved challenge: the challenge string and the decimal nonce."""
+
+    challenge: str
+    nonce: str
 
 
 def pow_leading_zero_bits(digest: bytes) -> int:
@@ -63,7 +78,7 @@ def make_challenge(
 
 def verify_challenge(
     secret: bytes,
-    pow: PowIn,
+    pow: PowSolution,
     now: datetime,
     ttl_seconds: int,
     min_difficulty: int,
@@ -124,7 +139,7 @@ class PowGuard:
             expires_at=datetime.fromtimestamp(issued_at + ttl, UTC),
         )
 
-    def check(self, pow: PowIn | None) -> str | None:
+    def check(self, pow: PowSolution | None) -> str | None:
         """The ``rand`` of a valid unspent challenge; None when the difficulty is 0 (nothing
         to check). ``InvalidChallenge`` if it is not valid or already spent; ``InvalidParam``
         if ``pow`` is missing."""

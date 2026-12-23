@@ -1,5 +1,6 @@
 """v2 response models (docs/API.md, "Объекты"); field order is the JSON key order."""
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, cast
 
@@ -16,7 +17,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from app.api.v2.params import MAX_SOL
 from app.core.mars_time import SOL_S
-from app.db.models import ApiKey, IngenuityFlight, Photo, RoverSample, SolSummary, SyncRun
+from app.core.mast import MastAngles
 from app.services import v2
 from app.services.admin import RunPage
 from app.services.api_keys import (
@@ -34,6 +35,14 @@ from app.services.radiation import (
     RadiationData,
     RadiationSolData,
 )
+from app.services.rows import (
+    ApiKeyRow,
+    FlightRow,
+    PhotoRow,
+    SampleRow,
+    SolSummaryRow,
+    SyncRunRow,
+)
 from app.services.samples import SampleLocation, SamplesData, SampleView
 from app.services.v2 import (
     CameraInfo,
@@ -49,7 +58,6 @@ from app.services.v2 import (
     SolPosition,
 )
 from app.services.weather import WeatherData, WeatherDetail
-from app.sources.photo_meta import MastAngles
 
 
 def _utc_z(value: datetime) -> str:
@@ -595,7 +603,7 @@ def camera_out(info: CameraInfo) -> CameraOut:
     return CameraOut(code=info.camera.code, name=info.camera.name, total_photos=info.total_photos)
 
 
-def _image_urls(photo: Photo, origin: str) -> tuple[str | None, str]:
+def _image_urls(photo: PhotoRow, origin: str) -> tuple[str | None, str]:
     """``(small, full)`` URLs; Spirit/Opportunity serve the full frame through our converter.
 
     Their stored ``img_full`` is the PDS browse preview, so it becomes ``small`` here.
@@ -609,7 +617,7 @@ def _image_urls(photo: Photo, origin: str) -> tuple[str | None, str]:
     return photo.img_small, photo.img_full
 
 
-def photo_dict(photo: Photo, origin: str, near_stop: NearStop | None = None) -> Json:
+def photo_dict(photo: PhotoRow, origin: str, near_stop: NearStop | None = None) -> Json:
     """A Photo of a list: the base keys, then ``local_time`` (from ``extra``, like PhotoDetail)
     and, in a ``near`` search, ``near_stop``."""
     meta = v2.photo_meta(photo)
@@ -652,7 +660,7 @@ def _near_stop_dict(stop: NearStop) -> Json:
     }
 
 
-def photo_base_dict(photo: Photo, origin: str, meta: PhotoMeta | None = None) -> Json:
+def photo_base_dict(photo: PhotoRow, origin: str, meta: PhotoMeta | None = None) -> Json:
     small, full = _image_urls(photo, origin)
     meta = meta or v2.photo_meta(photo)
     return {
@@ -712,7 +720,7 @@ def photo_detail_out(detail: PhotoDetail, origin: str) -> PhotoDetailOut:
     )
 
 
-def flight_dict(flight: IngenuityFlight, total_photos: int) -> Json:
+def flight_dict(flight: FlightRow, total_photos: int) -> Json:
     """Numerics are sent as JSON numbers (``Decimal`` columns become floats)."""
     return {
         "flight": flight.flight,
@@ -728,7 +736,7 @@ def flight_dict(flight: IngenuityFlight, total_photos: int) -> Json:
     }
 
 
-def flights_body(items: list[tuple[IngenuityFlight, int]]) -> Json:
+def flights_body(items: Sequence[tuple[FlightRow, int]]) -> Json:
     return {"items": [flight_dict(flight, total) for flight, total in items]}
 
 
@@ -749,7 +757,7 @@ def sample_location_dict(location: SampleLocation | None) -> Json | None:
 
 def sample_dict(view: SampleView) -> Json:
     """Numerics are sent as JSON numbers (``height_cm`` is a ``Decimal`` column)."""
-    sample: RoverSample = view.sample
+    sample: SampleRow = view.sample
     return {
         "number": sample.number,
         "name": sample.name,
@@ -910,7 +918,10 @@ def photo_list_body(result: PhotoPage, origin: str, fields: frozenset[str] | Non
 
 
 def photo_batch_body(
-    photos: list[Photo], missing: list[int], origin: str, fields: frozenset[str] | None = None
+    photos: Sequence[PhotoRow],
+    missing: list[int],
+    origin: str,
+    fields: frozenset[str] | None = None,
 ) -> Json:
     items = [select_fields(photo_dict(photo, origin), fields) for photo in photos]
     return {"items": items, "missing": missing}
@@ -997,7 +1008,7 @@ def traverse_body(result: TraverseData) -> Json:
     }
 
 
-def _manifest_sol(summary: SolSummary) -> Json:
+def _manifest_sol(summary: SolSummaryRow) -> Json:
     return {
         "sol": summary.sol,
         "earth_date": summary.earth_date,
@@ -1046,7 +1057,7 @@ class RunsResponse(BaseModel):
     total: int
 
 
-def run_out(run: SyncRun) -> RunOut:
+def run_out(run: SyncRunRow) -> RunOut:
     return RunOut(
         id=run.id,
         rover=run.rover_id,
@@ -1152,7 +1163,7 @@ class AdminAccountsResponse(BaseModel):
     total: int
 
 
-def key_info_out(key: ApiKey) -> ApiKeyInfoOut:
+def key_info_out(key: ApiKeyRow) -> ApiKeyInfoOut:
     return ApiKeyInfoOut(
         id=key.id,
         prefix=key.prefix,
@@ -1162,7 +1173,7 @@ def key_info_out(key: ApiKey) -> ApiKeyInfoOut:
     )
 
 
-def admin_key_out(key: ApiKey) -> AdminKeyOut:
+def admin_key_out(key: ApiKeyRow) -> AdminKeyOut:
     reason = cast(RevokeReason | None, key.revoke_reason)
     return AdminKeyOut(**key_info_out(key).model_dump(), revoke_reason=reason)
 
