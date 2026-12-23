@@ -2,7 +2,8 @@
 # Retention of the Umami database: deletes events (and their data) older than
 # UMAMI_RETENTION_DAYS (.env, default 400), then sessions that have no event left, and blanks
 # region and city of any session row (the trigger in umami-harden.sql does it for new rows).
-# Umami has no retention setting of its own. Idempotent: a second run deletes nothing. The SQL
+# Umami has no retention setting of its own. Idempotent: a second run deletes nothing. Before
+# that it runs umami-split-bots.sh (moves the automated visitor to a second website). The SQL
 # runs as the role `umami` (owner of its database, local socket of the db container), never as
 # the superuser `mars`.
 # Run by the systemd timer mars-umami-retention.timer (daily) as the deploy user; a failure is
@@ -33,6 +34,12 @@ if [[ "$exists" != "1" ]]; then
   exit 0
 fi
 
+# First separate the automated visitor (umami-split-bots.sh; off without UMAMI_BOT_WEBSITE_ID).
+# Its failure sends its own Telegram message, does not stop the retention below, and leaves the
+# unit failed. `bash` so that the executable bit does not matter.
+split_failed=0
+bash "$SCRIPT_DIR/umami-split-bots.sh" || split_failed=1
+
 # One transaction: either everything or nothing. Tables: those Umami fills for page views.
 out="$(mars_compose exec -T db psql -U umami -d umami -q -v ON_ERROR_STOP=1 -v days="$days" -At -f - <<'SQL'
 BEGIN;
@@ -58,3 +65,4 @@ COMMIT;
 SQL
 )" || fail "SQL error (see above)"
 log "umami retention OK (older than $days days): $(tr '\n' ' ' <<<"$out")"
+[[ "$split_failed" -eq 0 ]] || exit 1

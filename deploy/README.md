@@ -146,6 +146,7 @@ Files in `deploy/vps/`:
 | `compose.yml` | project `mars`: `db` (Postgres 16 tuned for 12 GB, memory limit 4 GB), `app` (`mars-rover-api:<commit>`, `127.0.0.1:8000`, 3 GB, read-only root file system), `migrate` (one-off Alembic as the owner role), `caddy` (host network, minimal capabilities, 2 CPUs), `umami` (profile `analytics`, `127.0.0.1:3001`, 768 MB, only when `UMAMI_ENABLED=true`, on its own network `mars_analytics` shared only with `db`); fixed subnet `172.28.0.0/24` for the app; volumes `mars_pgdata`, `mars_mer_images`, `mars_caddy_data` |
 | `db-roles.sql` | idempotent creation of the restricted role `mars_app` and its grants; with `UMAMI_DB_PASSWORD` also the role and database `umami` |
 | `umami-harden.sql`, `umami-retention.sh` | Umami database: country-only trigger; deletion of events older than `UMAMI_RETENTION_DAYS` (section 12); both run as the database role `umami`, never as the superuser |
+| `umami-split-bots.sh`, `.sql`, `-undo.sql` | Umami database: moves the sessions of the automated visitor to a second website, and back (section 12, "Automated visitor") |
 | `Caddyfile` | HTTPS, one upstream for both hosts, `www` redirect, admin closed (404), `/docs`, `/redoc`, `/openapi.json` of the site host redirected to the API host, unknown Host aborted (`strict_sni_host` and catch-all sites), URL/header/body limits, timeouts, HSTS, Content-Security-Policy per kind of response, no `Server`/`Via`, the web interface assets and top-level files served by Caddy itself (compressed there; nothing else is compressed by Caddy, the pages come from the app), JSON logs without credentials |
 | `.env.example` | all variables of the VPS `.env` |
 | `update.sh` | pull, build, copy compose/Caddyfile, stage the web interface files, backup, migrate, activate the files, restart, health check |
@@ -582,7 +583,7 @@ The orbital basemap under the route map is static files: `/tiles/v<N>/<rover>/<z
 (`no-cache` + `ETag`, zstd/gzip). Caddy serves them from `/srv/mars/tiles` (compose.yml mounts
 `./tiles` read-only at `/srv/tiles`); the app never sees `/tiles/`. They are not in git and not in
 the image: the archive `tiles-v<N>.tar` is built on the owner's machine
-(`data/basemap/out/tiles-v<N>.tar`) and published by `deploy/vps/publish-tiles.sh`. Only two URL
+(`data/basemap/<out-dir>/tiles-v<N>.tar`, e.g. `out-v5` for v5) and published by `deploy/vps/publish-tiles.sh`. Only two URL
 shapes are served (the `@tiles` block of the Caddyfile); everything else under `/tiles/`
 (listings, `SHA256SUMS`, `..`) is Caddy's own 404, other methods get 405.
 
@@ -599,8 +600,8 @@ If `/srv/mars/tiles` was created by Docker (root-owned, empty; this happens when
 before `update.sh` has made the directory), remove it with `rmdir /srv/mars/tiles` (as `deploy`,
 who owns `/srv/mars`; it refuses a non-empty directory) and let `update.sh` recreate it as `deploy`.
 
-**Publishing a version** (from Windows, PowerShell; the archive is not secret but large, up to
-~200 MB per rover):
+**Publishing a version** (from Windows, PowerShell; the archive is not secret but large, about
+580 MB for both rovers in v5):
 
 ```
 C:\Windows\System32\OpenSSH\scp.exe data\basemap\out\tiles-v1.tar deploy@api.solindex.net:/srv/mars/incoming/
@@ -651,12 +652,14 @@ one; every version that any description (`/tiles/*.json`) points to now; and, fo
 on disk). So publishing v2 with `--prune` while v1 is live keeps v1 (the rollback target of the
 rovers); publishing a rover version or repeating a publish never takes away the rollback target of
 another layer (`mars` v3 survives `--prune` of a rover v5 and of a repeated `mars` v4). v1 is
-removed by a later publish, e.g. `publish-tiles.sh v3 --prune` keeps v3 and v2 and deletes v1. To free
+removed by a later publish with `--prune` once it is neither published nor a rollback target (after
+the rovers move to v5, `publish-tiles.sh v5 --prune` keeps v5, v2 and both `mars` versions and
+deletes v1). To free
 a version earlier, accept losing the rollback and delete it by hand: `rm -rf /srv/mars/tiles/v1`.
 `publish-tiles.sh` writes the size of `tiles/` to `tiles/.size_mb` after each publish. `host-check.sh`
 reads that file (it does not walk the million files every 5 minutes; once a day it refreshes it with
 `du` after the alert logic, under `timeout 90`) and raises an alert when it exceeds `TILES_MAX_MB`
-(40960: two versions of the global layer `mars`, ~16 GB each, plus the rovers and headroom; override it
+(40960 MB: two versions of the global layer `mars`, 7-9 GB each, plus the rovers and headroom; override it
 in the environment of the check), or when fewer than `INODE_FREE_MIN_PCT` (50) percent of the inodes of
 that volume are free. Tools needed on the server: `python3` (stock on Ubuntu; `bootstrap.sh` installs
 it; the script parses the descriptions with `python3 -I`).
@@ -681,36 +684,60 @@ name `[a-z]+`, so `mars` is served with the same headers as a rover (tiles `immu
 compressed; description `no-cache` + `ETag`, zstd/gzip; everything else 404, other methods 405).
 The version holds ONLY the layer `mars`: the rover versions (`v1`, `v2`, ...) and their
 descriptions are not touched, and `--prune` keeps every version that any description
-(`/tiles/*.json`) points to and each layer's rollback target. Size: ~690 thousand files, ~13-18 GB per version; two versions side by
+(`/tiles/*.json`) points to and each layer's rollback target. Version numbers are shared by all layers (v1, v2 and v5 are rover versions, v3 and v4 are `mars`),
+so `v<N>` below is the number of the `mars` version being published. Size on the server: ~690
+thousand files, 7-9 GB per version (v4: parts 6.76 GiB, 7.6 GiB unpacked); two versions side by
 side during a replacement fit under `TILES_MAX_MB` = 40960 (`host-check.sh`).
 
-**Before the first upload** (one command each, as `deploy`):
+**Order of a release that brings new tiles** (the tiles first, the code second):
+
+1. Check the space, upload and publish the `mars` version (`publish-tiles.sh v<N> --layer mars
+   --parts`), then the rover version (`publish-tiles.sh v<N>`), without `--prune`: the previous
+   versions are the rollback targets.
+2. Run the checks below.
+3. Release the code (`/release`).
+
+Rollback: `publish-tiles.sh --rollback mars`, `--rollback curiosity`, `--rollback perseverance`
+(one layer at a time, instant, no upload). The description format is the same, so the layers and
+the code are rolled back independently. To publish the version again after a rollback, run the same
+publish command: the unpacked version is still on disk, so with no parts (archive) in `incoming/`
+the script only switches the descriptions back.
+
+**Before an upload** (one command each, as `deploy`):
 
 ```
-df -h /srv/mars; df -i /srv/mars        # free space >= 2 x 18 GB + 1 GB; inodes: >= 50 % free (IFree% in df -i)
+df -h /srv/mars; df -i /srv/mars        # free space > 3 x upload + 1 GiB (about 22 GiB for v4); inodes: >= 50 % free (IFree% in df -i)
 ```
 
-A version needs about 2 x its size while it is published (the parts stay in `incoming/` until the
-end, the unpacked copy is in `tiles/.stage-v<N>/` on the same volume): ~36 GB free at 18 GB.
-`publish-tiles.sh` checks this and the free inodes before it unpacks, and refuses otherwise. The
-same check can run BEFORE the upload (read-only, no lock), so a full disk is found at the start
-and not after hours of copying: `publish-tiles.sh --check-space 18` (gigabytes of the whole
-upload; needs 2 x that + `TILES_RESERVE_MB`, minus what already sits in `incoming/`, and about
-800 thousand free inodes). Put it in the same ssh command as the transfer (below).
+Before it unpacks, `publish-tiles.sh` requires more free space than 2 x the upload + 1 GiB
+(`TILES_RESERVE_MB`) and enough inodes, and refuses otherwise. At that moment the parts already sit
+in `incoming/`, so before the upload the volume needs more than 3 x the upload + 1 GiB:
+
+| Upload | Size | Free at publish time | Free before the upload | `--check-space` |
+| --- | --- | --- | --- | --- |
+| `mars` v4 (parts) | 6.76 GiB | > 14.5 GiB | > 21.3 GiB | `11` |
+| rovers v5 (`tiles-v5.tar`) | 581 MB (0.54 GiB) | > 2.1 GiB | > 2.6 GiB | `1` |
+
+`publish-tiles.sh --check-space <GB>` runs BEFORE the upload (read-only, no lock), so a full disk
+is found at the start and not after hours of copying. It takes whole gigabytes, requires 2 x that +
+`TILES_RESERVE_MB` (minus the archives already in `incoming/`) and about 800 thousand free inodes.
+It does not add the space the parts themselves take, so pass about 1.5 x the upload size, rounded
+up (`11` for v4). Put it in the same ssh command as the transfer (below). The peak use measured for
+v4 was 14.5 GiB above the state before the upload; 7.6 GiB stay after publishing.
 
 **Upload in parts.** `scripts/global_basemap_build.py` writes
 `tiles-v<N>-mars-01.tar` ... `-NN.tar` (~1 GB each; plain slices of one tree `tiles/mars.json`, `tiles/v<N>/SHA256SUMS`,
 `tiles/v<N>/mars/...`, in any split, no path in two parts) and `MANIFEST.sha256`
-(`sha256sum tiles-v<N>-mars-*.tar`) in `data/basemap/global/out/parts/`. Copy all of them to
+(`sha256sum tiles-v<N>-mars-*.tar`) in `data/basemap/global/<out-dir>/parts/` (`out4` for v4). Copy all of them to
 `/srv/mars/incoming/`. Windows OpenSSH has no `rsync`: use it from WSL (`rsync` over ssh, resumable)
 or fall back to `scp` per part:
 
 ```
 # WSL (rsync resumes an interrupted part: --partial keeps the half-copied file)
 # --rsync-path runs the space check on the server first; rsync does not start when it fails
-rsync -av --partial --progress -e ssh --rsync-path='/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 18 && rsync' /mnt/c/.../data/basemap/global/out/parts/ deploy@api.solindex.net:/srv/mars/incoming/
-# Without rsync: check the space, then scp the parts one by one; after an interruption repeat only the broken part
-C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 18" && C:\Windows\System32\OpenSSH\scp.exe data\basemap\global\out\parts\tiles-v3-mars-07.tar deploy@api.solindex.net:/srv/mars/incoming/
+rsync -av --partial --progress -e ssh --rsync-path='/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 11 && rsync' /mnt/c/.../data/basemap/global/out<N>/parts/ deploy@api.solindex.net:/srv/mars/incoming/
+# Without rsync: check the space, then scp the parts one by one (and MANIFEST.sha256); after an interruption repeat only the broken part
+C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 11" && C:\Windows\System32\OpenSSH\scp.exe data\basemap\global\out<N>\parts\tiles-v<N>-mars-07.tar deploy@api.solindex.net:/srv/mars/incoming/
 ```
 
 Repeat the same command after an interruption: `rsync` continues the part, and a part that is
@@ -718,16 +745,17 @@ still wrong is found by the sum check below. Check the upload on the server befo
 failure prints the bad part):
 
 ```
-ssh deploy@api.solindex.net "cd /srv/mars/incoming && sha256sum --quiet -c MANIFEST.sha256 && ls tiles-v3-mars-*.tar | wc -l"
+ssh deploy@api.solindex.net "cd /srv/mars/incoming && sha256sum --quiet -c MANIFEST.sha256 && ls tiles-v<N>-mars-*.tar | wc -l"
 ```
 
 Parts older than a day raise the `host-check.sh` alert for `incoming/`: if the upload takes longer,
 expect it (or `touch` the files).
 
-**Publish** (not interactive; reads ~2 x 16 GB for the checks, so allow tens of minutes):
+**Publish** (not interactive; reads every part and every unpacked file for the checks, so allow
+tens of minutes; on the rehearsal stand v4 took 13 minutes, 11 of them in `SHA256SUMS`):
 
 ```
-ssh deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v3 --layer mars --parts"
+ssh deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh v<N> --layer mars --parts"
 ```
 
 Before it unpacks anything the script refuses (the site and `mars.json` stay as they were): a part
@@ -738,23 +766,23 @@ unpacking, `SHA256SUMS` of the version is checked as a list first: every line mu
 `<sha256>  <layer>/<z>/<x>/<y>.webp` (a path like `/etc/hostname` or `../x` is refused) and the
 files in `v<N>/` must be exactly the listed ones (a stray file, a FIFO, a missing file: refused);
 only then `sha256sum -c` reads the files. Then the descriptions, parsed as JSON (`"format": 2` ->
-`"layer"` must be `mars`, `"base"` must be `v3/mars`; a key given twice, such as two `"base"`, is
+`"layer"` must be `mars`, `"base"` must be `v<N>/mars`; a key given twice, such as two `"base"`, is
 refused because a browser would take the last one). The heavy steps (`tar`, `sha256sum`, `find`,
 `du`, `rm -rf`) run under `ionice -c3 nice -n 19`, so Postgres on the same volume keeps its I/O
 (the idle class helps only with an I/O scheduler that honours it, e.g. `bfq`; check with
 `cat /sys/block/<disk>/queue/scheduler`; with `none` or `mq-deadline` only `nice` works). Only then
-`v3/` moves into place and `mars.json` is replaced by rename. The parts and `MANIFEST.sha256` are
+`v<N>/` moves into place and `mars.json` is replaced by rename. The parts and `MANIFEST.sha256` are
 deleted on success. Add `--prune` to delete old versions that no description points to (each layer's
 rollback target stays, see "Cleanup"). It ends with the inode check:
 a warning when less than half of the inodes are free (`INODE_FREE_MIN_PCT`).
 
-**Checks after publishing** (from outside; `<z>/<x>/<y>` of an existing tile from `v3/SHA256SUMS`):
+**Checks after publishing** (from outside; `<z>/<x>/<y>` of an existing tile from `v<N>/SHA256SUMS`):
 
 ```
 curl -sI -H 'Accept-Encoding: zstd, gzip' https://api.solindex.net/tiles/mars.json    # 200, cache-control: no-cache, etag, content-encoding
-curl -sI https://api.solindex.net/tiles/v3/mars/8/<x>/<y>.webp                       # 200, image/webp, immutable, no content-encoding
-curl -sI https://api.solindex.net/tiles/v3/mars/8/0/0.webp                           # 404 if that tile does not exist
-curl -sI https://api.solindex.net/tiles/curiosity.json; curl -sI https://api.solindex.net/tiles/v1/curiosity/<z>/<x>/<y>.webp   # rovers still 200
+curl -sI https://api.solindex.net/tiles/v<N>/mars/8/<x>/<y>.webp                     # 200, image/webp, immutable, no content-encoding
+curl -sI https://api.solindex.net/tiles/v<N>/mars/8/0/0.webp                         # 404 if that tile does not exist
+curl -sI https://api.solindex.net/tiles/curiosity.json; curl -sI https://api.solindex.net/tiles/v<R>/curiosity/<z>/<x>/<y>.webp   # rovers still 200 (R: their version)
 df -i /srv/mars                                                                       # IFree% >= 50
 /srv/mars/repo/deploy/vps/host-check.sh                                               # no tiles / inodes problem
 ```
@@ -764,10 +792,10 @@ Browsers hold the old `mars.json` only until they revalidate (`no-cache`).
 **Rollback of one layer.** `publish-tiles.sh --rollback mars` switches only `mars.json` to the
 previous version of that layer (kept in `tiles/.history/mars`; its tiles and saved description must
 still be on disk, i.e. not pruned). Nothing else changes: rover descriptions and tiles are not
-touched. `--rollback mars v2` names the target; running it again goes back. If `mars` has no
+touched. `--rollback mars v<N>` names the target; running it again goes back. If `mars` has no
 earlier version the script refuses; `--rollback mars --unpublish` then deletes `mars.json` (the
 layer answers 404 and the web interface shows the rover layer only; the tiles stay on disk until
-deleted by hand: `rm -rf /srv/mars/tiles/v3`). Check with `curl -sI .../tiles/mars.json`.
+deleted by hand: `rm -rf /srv/mars/tiles/v<N>`). Check with `curl -sI .../tiles/mars.json`.
 
 **Load check before the public release of `mars`.** The tiles are served by Caddy from the same disk
 and CPU as Postgres and the app, and `/tiles/` has no request rate limit (see below). One map view
@@ -780,8 +808,8 @@ URLs either way):
    the median and the worst), and `iostat -x 5 3` (`await`, `%util` of the data disk; package `sysstat`).
 2. Load: from the server itself, request random existing tiles for a few minutes over 6 parallel
    connections, like a browser: take the paths with
-   `shuf -n 3000 <(sed -E 's/^.{66}//' /srv/mars/tiles/v3/SHA256SUMS)` and feed them to
-   `xargs -P 6 -I{} curl -sk -o /dev/null -w '%{http_code} %{time_total}\n' --resolve api.solindex.net:443:127.0.0.1 https://api.solindex.net/tiles/v3/{}`
+   `shuf -n 3000 <(sed -E 's/^.{66}//' /srv/mars/tiles/v<N>/SHA256SUMS)` and feed them to
+   `xargs -P 6 -I{} curl -sk -o /dev/null -w '%{http_code} %{time_total}\n' --resolve api.solindex.net:443:127.0.0.1 https://api.solindex.net/tiles/v<N>/{}`
    (random paths defeat the page cache, the worst case; repeat once with the cache warm).
 3. During the load, in a second session: the `/health` loop from step 1, `iostat -x 5`, and
    `docker compose logs --tail 20 app` for slow requests.
@@ -800,7 +828,7 @@ connection. The nftables limits (`limits.sh`: 500 open connections per IPv4 addr
 connections per second with a burst of 300) count connections, not requests, and Caddy has no
 request rate limit on `/tiles/` (the app's limiter sits behind the reverse proxy and never sees it).
 A stand test with 300 consecutive tile requests over one keep-alive connection returned 300 x 200.
-To repeat it against the server: `curl --http1.1 -s -o /dev/null -w '%{http_code}\n' $(for i in $(seq 300); do printf 'https://api.solindex.net/tiles/v3/mars/8/<x>/<y>.webp '; done) | sort | uniq -c`
+To repeat it against the server: `curl --http1.1 -s -o /dev/null -w '%{http_code}\n' $(for i in $(seq 300); do printf 'https://api.solindex.net/tiles/v<N>/mars/8/<x>/<y>.webp '; done) | sort | uniq -c`
 (one `curl` reuses the connection): expect `300 200`, no 429, no reset.
 
 ### 6. Checks after a rollout
@@ -1532,6 +1560,66 @@ docker compose --profile analytics start umami
 (A pull-restored dump from the owner's computer: copy it to `/srv/mars/backups/` first.) Losing the
 Umami database loses statistics only; an empty database is migrated again by the container.
 
+#### Automated visitor (second website)
+
+One automated visitor (Chrome on Linux, screen 1920x1080, `en-US`) made almost all sessions of the
+first week. It is not blocked and nothing is deleted: `umami-split-bots.sh` moves its sessions to a
+second website of the same Umami, so the panel of "Sol Index" shows the rest. Spec:
+`docs/proposals/stage-23-bot-filter.md`. The rule is in `umami-split-bots.sql` and nowhere else:
+fingerprint AND no visit with two different pages; a session with a view in the last hour, or a new
+session created in the last hour, waits.
+`umami-retention.sh` (timer `mars-umami-retention`, 04:10 UTC) runs the move before the retention;
+a failed move changes nothing, sends a Telegram message, does not stop the retention and leaves the
+unit failed. Off while `UMAMI_BOT_WEBSITE_ID` is empty. No new timer or unit to install.
+
+**Create the second website** (once): panel, Settings, Websites, "Add website": name
+`Sol Index - automated`, domain `automated.invalid` (nothing sends to it). Open its settings and
+copy the website ID. Do NOT put it into `VITE_UMAMI_WEBSITE_ID`.
+
+**First run**, after the release that carries these files, in one sitting and away from 04:10 UTC
+(once the variable is set, the night job moves on its own). As `deploy`:
+
+```sh
+cd /srv/mars
+# 1. A dump of the database umami (the name keeps it out of the rotation of backup.sh).
+(umask 077; docker compose exec -T db pg_dump -U umami -d umami -Fc --no-acl > backups/before-split-umami.dump)
+# 2. In .env: UMAMI_BOT_WEBSITE_ID=<id of the second website>
+# 3. Numbers only, changes nothing: sessions and page views per day (UTC) that would move.
+bash repo/deploy/vps/umami-split-bots.sh --dry-run
+# 4. Only after the owner's "ok" to these numbers (else remove the line of step 2):
+bash repo/deploy/vps/umami-split-bots.sh
+```
+
+Check: for the same past days, page views of the two websites add up to what "Sol Index" showed
+before. Delete the dump once the numbers are accepted (restore of an Umami dump: "Backups" above).
+
+**Turn off and move back.** `bash repo/deploy/vps/umami-split-bots.sh --undo` returns every row of
+the second website to "Sol Index"; THEN remove `UMAMI_BOT_WEBSITE_ID` from `.env` (in this order:
+`--undo` needs the id, and with the line left in place the next night moves the sessions again).
+To stop further moves but keep what is separated, only remove the line.
+Do not delete or reset the second website in the panel while it holds moved data: first `--undo`,
+then remove the line, then delete the website.
+
+**What to expect.** Today's numbers include the robot until the next morning. Umami keeps accepting
+a visitor whose session was moved: the new events are recorded under "Sol Index" (the session stays
+on the second website) and the next run moves them. A moved session stays there, whatever it opens
+later. A person with the same fingerprint who opens a single page is counted as automated.
+Moved tables: `session`, `website_event`, `event_data`, `session_data`. The other tables with a
+website and a session (`revenue`, `session_link`, `session_replay`, `session_replay_saved`,
+`heatmap_event`, `error_event`) are not written by our tracker and are left alone (forged requests
+to the public collect path can create rows in the first two).
+
+**After an Umami update**, before the first night (verified on the stand with 3.5.1 only):
+
+1. `bash repo/deploy/vps/umami-split-bots.sh --dry-run` must succeed (it runs the whole move and
+   rolls it back, so a renamed table or column shows here).
+2. `\d session` still has `browser`, `os`, `screen`, `language`, and the values of new rows look as
+   before (`chrome`, `Linux`, `1920x1080`, `en-US`): a changed spelling is no error, only zero moves.
+3. New tables that hold a website id:
+   `docker compose exec -T db psql -U umami -d umami -c "select table_name from information_schema.columns where column_name = 'website_id' order by 1"`
+4. On a stand: move a session, send another view from the same visitor; the answer must stay `200`
+   and the event must be recorded (Umami finds the session row under another website).
+
 **Updating Umami** (a new digest in `UMAMI_IMAGE`, see "Pin images"). The country-only trigger depends
 on two columns of the table `session`. Before the new version first starts, nothing needs checking
 (the old trigger is still there); AFTER it has migrated, and before collection is trusted again:
@@ -1541,7 +1629,7 @@ stops, the log of `umami` shows errors): drop it (`DROP TRIGGER mars_session_cou
 session`), read the migration notes of the new version, adapt `umami-harden.sql`, and re-run
 `update.sh --skip-pull`. `umami-harden.sql` itself FAILS with a clear message (and `update.sh` stops)
 when the columns are missing, instead of creating a trigger that would break collection without a
-visible error. If the new version adds more fields that carry location (check the same `\d session`
+visible error. Then go through "After an Umami update" in "Automated visitor" above. If the new version adds more fields that carry location (check the same `\d session`
 and `\d website_event` output), extend the trigger before the first visitor arrives.
 
 **Rollback.** Set `UMAMI_ENABLED=false` (or remove the line) in `.env` and run `update.sh --skip-pull`:

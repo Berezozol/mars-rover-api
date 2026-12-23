@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DISK_WARN_PCT="${DISK_WARN_PCT:-85}"
 MEM_AVAIL_MIN_PCT="${MEM_AVAIL_MIN_PCT:-10}"
-TILES_MAX_MB="${TILES_MAX_MB:-40960}"  # two versions of the global layer "mars" (~16 GB each) + rovers + headroom
+TILES_MAX_MB="${TILES_MAX_MB:-40960}"  # two versions of the global layer "mars" (7-9 GB each) + rovers + headroom
 INODE_FREE_MIN_PCT="${INODE_FREE_MIN_PCT:-50}"  # ~690 thousand files per global version
 BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-192}"  # 8 days: backups are weekly
 BACKUP_PULL_MAX_AGE_HOURS="${BACKUP_PULL_MAX_AGE_HOURS:-216}"  # 9 days
