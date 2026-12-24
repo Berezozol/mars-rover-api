@@ -65,7 +65,7 @@ ROLE_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
         (MIGRATE, "the database is read-only for you"),
     ),
     "reviewer": (
-        (r"\bpytest\b.*\s-n\s*\w", "the lead runs the full test suite once per stage"),
+        (r"\bpytest\b.*\s-n\s*(?!2\b)\w", "the lead runs the full test suite once per stage"),
         (MIGRATE, "check migrations by reading them"),
     ),
 }
