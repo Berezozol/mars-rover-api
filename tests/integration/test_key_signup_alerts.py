@@ -22,6 +22,7 @@ import pytest
 import respx
 from pydantic import SecretStr
 
+from app.services.scheduler import AlertScheduler
 from tests._keysignup import fresh_ip, insert_request, make_signup_app
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("migrated_db", "clean_api_keys")]
@@ -33,6 +34,13 @@ API_BASE = "https://telegram.example.test"
 PREFIX = "[mars-rover-api]"
 MARKER = "Key sign-up"
 IPV4_RE = re.compile(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}")
+
+
+@pytest.fixture(autouse=True)
+def no_periodic_alert_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the tests call `AlertMonitor.check()`: the application's scheduler runs the first
+    one at start-up, and it may arrive after a failed send and repeat it at any moment."""
+    monkeypatch.setattr(AlertScheduler, "start", lambda self: None)
 
 
 @dataclass
@@ -233,7 +241,7 @@ async def test_ac13_a_failed_alert_is_still_a_202_and_the_monitor_repeats_it_onc
 
     assert (await se.request_key("a@example.org")).status_code == 202
     assert (await se.request_key("b@example.org")).status_code == 202  # the 500 comes here
-    await settle(state, 1)
+    await se.env.app.state.signup_alerts.drain()  # the failure is recorded before the check
     assert len(state.signup) == 1, "the first try"
 
     await se.env.app.state.alert_monitor.check(datetime.now(UTC))

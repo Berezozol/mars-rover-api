@@ -6,7 +6,7 @@ The sync service is a fake; the real UpstreamClient is created but never sends a
 
 import asyncio
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -17,7 +17,7 @@ from app.core.config import Settings
 from app.core.errors import SyncInProgress
 from app.main import create_app
 from app.services import scheduler as scheduler_module
-from app.services.scheduler import SyncScheduler
+from app.services.scheduler import AlertScheduler, SyncScheduler
 from app.services.sync import SyncResult
 from app.sources.http import UpstreamClient
 from app.sources.registry import SYNCABLE_ROVERS
@@ -162,3 +162,23 @@ async def test_lifespan_sync_enabled_starts_interval_job_and_shuts_down(
     # AsyncIOScheduler.shutdown() is applied via call_soon on the loop: give it one tick.
     await asyncio.sleep(0)
     assert not aps.running
+
+
+async def test_alert_scheduler_checks_once_right_at_start() -> None:
+    checks: list[datetime] = []
+    checked = asyncio.Event()
+
+    class FakeMonitor:
+        async def check(self, now: datetime) -> None:
+            checks.append(now)
+            checked.set()
+
+    scheduler = AlertScheduler(FakeMonitor(), make_settings())  # type: ignore[arg-type]
+    scheduler.start()
+    try:
+        await asyncio.wait_for(checked.wait(), 5)
+        await asyncio.sleep(0.05)
+    finally:
+        scheduler.shutdown()
+
+    assert len(checks) == 1, "the next one comes after ALERT_CHECK_INTERVAL_MINUTES"

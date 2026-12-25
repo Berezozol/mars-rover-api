@@ -50,7 +50,7 @@ const cursors = () => document.querySelectorAll('[data-testid="hour-cursor"]');
 const shownHour = () => /(\d\d):00/.exec(hourOutput().textContent ?? "")?.[1] ?? null;
 
 beforeEach(() => {
-  // jsdom has no pointer capture; the chart may ask for it on a touch (decision 5 of the spec)
+  // spies instead of the plain stubs of setup.ts; the chart may ask for it on a touch (decision 5 of the spec)
   const proto = SVGElement.prototype as unknown as Record<string, unknown>;
   proto.setPointerCapture = vi.fn();
   proto.releasePointerCapture = vi.fn();

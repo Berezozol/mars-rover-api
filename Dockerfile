@@ -11,9 +11,9 @@
 # Dependency graph -> Dependabot. The `# syntax=` line is not read by Dependabot: update it by
 # hand. To update one deliberately, resolve the new digest (needs network, no pull) and change
 # tag and digest together:
-#   docker buildx imagetools inspect python:3.15.2-slim-trixie   # line "Digest: sha256:..."
+#   docker buildx imagetools inspect python:3.15.3-slim-trixie   # line "Digest: sha256:..."
 # The python image appears in two FROM lines (builder, runtime): change both.
-FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # ---------------------------------------------------------------------------
 # Frontend: build the Sol Index UI into /frontend/dist (Node stays in this stage only)
@@ -36,7 +36,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Builder: resolve the locked runtime dependencies into /app/.venv
 # ---------------------------------------------------------------------------
-FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
+FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -64,7 +64,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---------------------------------------------------------------------------
 # Runtime: no uv, no build cache, non-root user
 # ---------------------------------------------------------------------------
-FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime
+FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS runtime
 
 # FORWARDED_ALLOW_IPS is read by uvicorn for --forwarded-allow-ips;
 # set it to the reverse proxy address in production.

@@ -615,14 +615,92 @@ async def test_cli_without_workers_runs_one_sol_at_a_time(
 # --- Ctrl+C with several workers -----------------------------------------------------------------
 
 
+async def _tick(seconds: float = 0.01) -> None:
+    """A real pause between two polls (`asyncio.sleep` is replaced by `fake_sleep`)."""
+    await asyncio.wait([asyncio.get_running_loop().create_future()], timeout=seconds)
+
+
+async def wait_for_server_idle(factory: Factory, timeout_s: float = 15.0) -> None:
+    """Wait until no other connection to the test database is running or holds a transaction.
+
+    The interrupted command may drop a connection whose COMMIT is already on its way: the server
+    finishes it on its own, possibly after the command has returned. Only then is the stored
+    state final.
+    """
+    busy = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        "AND backend_type = 'client backend' AND pid <> pg_backend_pid() "
+        "AND state IS DISTINCT FROM 'idle'"
+    )
+    async with asyncio.timeout(timeout_s):
+        while True:
+            async with factory() as session:  # a new transaction: fresh statistics
+                if await session.scalar(busy) == 0:
+                    return
+            await _tick()
+
+
+@contextlib.asynccontextmanager
+async def slow_commit_of(factory: Factory, sol: int) -> AsyncIterator[None]:
+    """The COMMIT that inserts `sol` hangs on the server (up to 5 s) and, like a real commit being
+    flushed, is not stopped by a cancel request: it then takes one more second."""
+    drop_trigger = text("DROP TRIGGER IF EXISTS qa_slow_commit ON rad_daily")
+    async with factory() as session:
+        await session.execute(drop_trigger)  # left by a killed run in the permanent database
+        await session.execute(
+            text(
+                "CREATE OR REPLACE FUNCTION qa_slow_commit() RETURNS trigger LANGUAGE plpgsql "
+                f"AS $$ BEGIN IF NEW.sol = {sol:d} THEN "
+                "BEGIN PERFORM pg_sleep(5); EXCEPTION WHEN query_canceled THEN "
+                "PERFORM pg_sleep(1); END; END IF; RETURN NULL; END $$"
+            )
+        )
+        await session.execute(
+            text(
+                "CREATE CONSTRAINT TRIGGER qa_slow_commit AFTER INSERT ON rad_daily "
+                "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION qa_slow_commit()"
+            )
+        )
+        await session.commit()
+    try:
+        yield
+    finally:
+        try:
+            await wait_for_server_idle(factory)
+        finally:
+            async with factory() as session:
+                await session.execute(drop_trigger)
+                await session.execute(text("DROP FUNCTION IF EXISTS qa_slow_commit()"))
+                await session.commit()
+
+
+async def _until_commit_is_running(session: Any) -> bool:
+    """Wait (up to 10 s) until some backend sleeps inside its COMMIT."""
+    running = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        "AND wait_event = 'PgSleep' AND query ILIKE 'commit%'"
+    )
+    for _ in range(1000):
+        await session.execute(text("SELECT pg_stat_clear_snapshot()"))
+        if await session.scalar(running):
+            return True
+        await _tick()
+    return False
+
+
+@pytest.mark.parametrize("slow_103", [False, True], ids=["plain", "commit_of_103_in_flight"])
 async def test_ctrl_c_with_three_workers_rolls_back_the_interrupted_sol_and_the_rerun_finishes(
     router: respx.MockRouter,
     events: list[tuple[str, Any]],
     clean_db: Factory,
     monkeypatch: pytest.MonkeyPatch,
     recwarn: pytest.WarningsRecorder,
+    slow_103: bool,
 ) -> None:
-    """Ctrl+C while the hours of sol 104 are written; sols 105+ are held in the host."""
+    """Ctrl+C while the hours of sol 104 are written; sols 105+ are held in the host.
+
+    In the second case the COMMIT of sol 103 is running on the server at that moment.
+    """
     from app.repositories import rad as rad_repo
 
     host = make_host(router, events)
@@ -639,28 +717,40 @@ async def test_ctrl_c_with_three_workers_rolls_back_the_interrupted_sol_and_the_
     router.route(host=_host_name()).mock(side_effect=gate)
     real = rad_repo.replace_hourly
 
+    commit_seen: list[bool] = []
+
     async def interrupt_on_104(session: Any, sol: int, *args: Any, **kwargs: Any) -> Any:
         if sol == 104:
+            if slow_103:
+                commit_seen.append(await _until_commit_is_running(session))
             raise KeyboardInterrupt
         return await real(session, sol, *args, **kwargs)
 
     monkeypatch.setattr(rad_repo, "replace_hourly", interrupt_on_104)
 
-    try:
-        code = await run_rad("sync", "--workers", "3", crash_ok=True)
-    except KeyboardInterrupt:
-        code = None
+    slow = slow_commit_of(clean_db, 103) if slow_103 else contextlib.nullcontext()
+    async with slow:
+        try:
+            code = await run_rad("sync", "--workers", "3", crash_ok=True)
+        except KeyboardInterrupt:
+            code = None
 
-    assert code != 0
-    stored = [r["sol"] for r in await rad_daily(clean_db)]
-    assert stored and set(stored) <= {100, 101, 102, 103}
-    loaded = {f["path"] for f in await rad_files(clean_db) if f["status"] == "loaded"}
-    assert loaded == {P[sol] for sol in stored}
-    assert {h["sol"] for h in await rad_hourly(clean_db)} <= set(stored)
-    async with clean_db() as session:
-        free = await session.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY})
-        assert free is True
-        await session.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+        assert code != 0
+        # The lock is free as soon as the command has returned.
+        async with clean_db() as session:
+            free = await session.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": LOCK_KEY})
+            assert free is True
+            await session.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_KEY})
+
+        await wait_for_server_idle(clean_db)
+        stored = [r["sol"] for r in await rad_daily(clean_db)]
+        assert stored and set(stored) <= {100, 101, 102, 103}
+        if slow_103:
+            assert commit_seen == [True]
+            assert 103 in stored  # the COMMIT that was on its way went through
+        loaded = {f["path"] for f in await rad_files(clean_db) if f["status"] == "loaded"}
+        assert loaded == {P[sol] for sol in stored}
+        assert {h["sol"] for h in await rad_hourly(clean_db)} <= set(stored)
 
     monkeypatch.setattr(rad_repo, "replace_hourly", real)
     router.routes.clear()
