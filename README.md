@@ -151,7 +151,7 @@ Requirements: Python 3.13+, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
 cp .env.example .env              # PowerShell: Copy-Item .env.example .env
-docker compose up -d db           # Postgres 16 on localhost:5433 (databases: mars, mars_test)
+docker compose up -d db db-test   # Postgres 16: mars on localhost:5433, in-memory mars_test on 5434
 uv sync                           # create .venv and install dependencies
 uv run alembic upgrade head       # apply migrations to the dev database
 uv run pytest                     # tests migrate the test database themselves

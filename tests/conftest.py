@@ -32,6 +32,7 @@ Timings: tests/README.md.
 - `upstream_router` (autouse) blocks real outgoing HTTP for every test: it is a respx router
   with `assert_all_mocked=True`; tests add routes to it to mock upstream feeds. In-process
   `httpx.ASGITransport` clients are not affected.
+- `shared_ca_context` (autouse, session) loads the CA bundle once instead of once per app.
 """
 
 import asyncio
@@ -39,12 +40,14 @@ import itertools
 import os
 import re
 import secrets
+import ssl
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import certifi
 import httpx
 import pytest
 import respx
@@ -446,6 +449,29 @@ async def make_keys_app(settings: Settings) -> AsyncIterator[Callable[..., Any]]
             return await stack.enter_async_context(keys_app(settings, **extra))
 
         yield make
+
+
+@pytest.fixture(scope="session", autouse=True)
+def shared_ca_context() -> Iterator[None]:
+    """Load the CA bundle once per process: httpx does it for every client (about 0.2 s).
+
+    Every `create_app` builds HTTP clients, and no test opens a TLS connection. Only the exact
+    call httpx makes by default is shared; any other TLS context is created as usual.
+    """
+    create = ssl.create_default_context
+    default_call = {"cafile": certifi.where()}
+    shared: list[ssl.SSLContext] = []
+
+    def create_or_share(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        if args or kwargs != default_call:
+            return create(*args, **kwargs)
+        if not shared:
+            shared.append(create(**default_call))
+        return shared[0]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ssl, "create_default_context", create_or_share)
+        yield
 
 
 @pytest.fixture(autouse=True)

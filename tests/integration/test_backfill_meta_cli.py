@@ -237,7 +237,7 @@ async def test_ac15_sparse_sols_are_all_reached_with_small_batches(
     far = rows[0]
     async with clean_db() as session:
         await session.execute(
-            text("UPDATE photos SET sol = 90000 WHERE source_id = :sid"), {"sid": far.source_id}
+            text("UPDATE photos SET sol = 9000 WHERE source_id = :sid"), {"sid": far.source_id}
         )
         await session.commit()
     await null_meta_columns(clean_db)

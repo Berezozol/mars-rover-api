@@ -18,7 +18,7 @@ if not exist .env copy .env.example .env >> "%LOG%" 2>&1
 
 call :step "uv version" uv --version
 call :step "docker engine" docker version --format "{{.Server.Version}}"
-call :step "postgres up" docker compose up -d --wait db
+call :step "postgres up" docker compose up -d --wait db db-test
 call :step "dependencies" uv sync
 call :step "migrations" uv run alembic upgrade head
 call :step "tests" uv run pytest -q

@@ -17,5 +17,25 @@ services:
       timeout: 3s
       retries: 10
 
+  # Tests only: the data lives in memory and is gone when the container stops, so nothing
+  # waits for the disk. Never point DATABASE_URL here.
+  db-test:
+    image: postgres:16-alpine
+    container_name: mars-rover-db-test
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    environment:
+      POSTGRES_USER: mars
+      POSTGRES_PASSWORD: mars
+      POSTGRES_DB: mars_test
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mars -d mars_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   pgdata:

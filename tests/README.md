@@ -1,6 +1,7 @@
 # Running the tests
 
-Start the database first: `docker compose up -d db`. Do not run two test processes against the
+Start the test database first: `docker compose up -d db-test` (Postgres 16 on 127.0.0.1:5434, data
+in memory, no fsync; gone when the container stops). Do not run two test processes against the
 same Postgres at once unless they use xdist (each worker then has its own database).
 
     uv run pytest -q -p no:cacheprovider            # sequential, database `mars_test`
@@ -15,13 +16,12 @@ template by the controller; databases of crashed runs (run id older than 6 hours
 the next run builds its template. Concurrent `-n` runs do not touch each other's databases. The
 Postgres user needs CREATEDB.
 
-Timings (2650 tests, 16 threads, local Postgres in Docker):
+Timings (9800 tests, 16 threads, December 2026):
 
 | run | time |
 |-----|------|
-| sequential | 959 s (16 min) |
-| `-n 8` | 227 s |
-| `-n 12` | 167 s |
-| `-n auto` (16) | 166 s |
+| `-n 12`, `db-test`, CA bundle loaded once (now) | 304 s (5 min) |
+| `-n 10`, database on disk (before) | 1196 s (20 min) |
 
-Beyond ~12 workers there is no gain (Postgres and the CPU are the limit).
+The CPU is the limit now. Use `127.0.0.1` in `TEST_DATABASE_URL`: on Windows `localhost` adds about
+2 s to every connection.

@@ -18,11 +18,11 @@
 Python 3.13+, FastAPI, SQLAlchemy 2.0 (async) + asyncpg, Alembic, httpx + tenacity, APScheduler, pydantic-settings. Тесты: pytest, pytest-asyncio, respx. Инструменты: uv, ruff. БД: PostgreSQL 16 в Docker Compose.
 
 ## Команды
-- поднять БД: `docker compose up -d db` — Postgres 16 на `localhost:5433`, базы `mars` (разработка) и `mars_test` (тесты)
+- поднять БД: `docker compose up -d db db-test` — Postgres 16: `db` на `127.0.0.1:5433` (база `mars`, разработка) и `db-test` на `127.0.0.1:5434` (база `mars_test`, тесты: данные в памяти, после остановки пропадают). В адресах — `127.0.0.1`, не `localhost`: на Windows он добавляет ~2 с к каждому подключению
 - зависимости: `uv sync`; добавить пакет: `uv add <pkg>` (dev: `uv add --dev <pkg>`)
 - миграции: `uv run alembic upgrade head`; новая: `uv run alembic revision --autogenerate -m "<msg>"`
 - сервер: `uv run uvicorn app.main:app --reload`
-- тесты: `uv run pytest -q -n 12` (параллельно, у каждого воркера своя БД `mars_test_gwN`, ~3 мин; без `-n` — последовательно, ~16 мин); по слоям: `-m unit`, `-m integration`, `-m api`. Тестовую БД мигрирует сама фикстура `migrated_db` — подключай её в тестах, которым нужна база.
+- тесты: `uv run pytest -q -n 12` (параллельно, у каждого воркера своя БД `mars_test_gwN`, ~5 мин; без `-n` — последовательно, намного дольше); по слоям: `-m unit`, `-m integration`, `-m api`. Тестовую БД мигрирует сама фикстура `migrated_db` — подключай её в тестах, которым нужна база.
 - фронтенд (`frontend/`, Node 26): `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` → `frontend/dist`, сервер раздаёт его на `/`; `npm run dev` — с прокси на `127.0.0.1:8000`
 - линтер: `uv run ruff check .` и `uv run ruff format .`
 - типы (пока отчёт, не гейт CI): `uv run mypy app`; покрытие: `uv run pytest -q -n 12 --cov` (`pytest-cov`)
