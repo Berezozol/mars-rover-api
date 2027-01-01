@@ -110,3 +110,55 @@ test.describe("route-map AC-28 'Zoom out' to the end shows 200 km, covered by th
     }
   }
 });
+
+// ----- docs/proposals/mars-p3-polish.md, route map -----
+
+test.describe("mars-p3: route map", () => {
+  for (const rover of ROVERS) {
+    test(`mars-p3 AC-11 ${rover}: the sol buttons of the stop list are at least 44 x 36`, async ({
+      page,
+    }) => {
+      await setup(page, rover);
+      await page.goto(`/rovers/${rover}/map`);
+      const buttons = page.getByRole("table").getByRole("button", { name: /^Select stop:/ });
+      await expect(buttons).toHaveCount(ROUTES[rover].length);
+      for (const b of await buttons.all()) {
+        const box = (await b.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(36);
+      }
+    });
+  }
+
+  test("mars-p3 AC-10: a disabled zoom button looks the same on /mars and on the route map", async ({
+    page,
+  }) => {
+    await setup(page, "curiosity");
+    await mockRoute(page, "perseverance", ROUTES.perseverance);
+    const look = () =>
+      page.getByRole("button", { name: "Zoom out" }).evaluate((n) => {
+        const s = getComputedStyle(n);
+        return [
+          s.opacity,
+          s.color,
+          s.backgroundColor,
+          s.borderTopColor,
+          s.borderTopStyle,
+          s.cursor,
+        ];
+      });
+    await page.goto("/rovers/curiosity/map");
+    const out = page.getByRole("button", { name: "Zoom out" });
+    await expect(
+      page.locator("[data-testid=route-map-canvas] g.basemap image").first(),
+    ).toBeAttached();
+    for (let i = 0; i < 60 && (await out.isEnabled()); i++) await out.click();
+    await expect(out).toBeDisabled();
+    await page.mouse.move(0, 0);
+    await page.locator("h1").click();
+    const route = await look();
+    await page.goto("/mars?lat=0&lon=100&z=-5");
+    await expect(out).toBeDisabled();
+    expect(await look()).toEqual(route);
+  });
+});

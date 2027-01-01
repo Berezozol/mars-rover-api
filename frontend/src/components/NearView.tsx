@@ -35,6 +35,7 @@ import {
   type Prepared,
   type View,
 } from "../lib/mapgeo";
+import { ZOOM_STEP } from "../lib/mapZoom";
 import {
   fmtCoord,
   fmtRadius,
@@ -245,10 +246,10 @@ export function NearView({ rover, data, near }: Props) {
     if (e.target !== e.currentTarget) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
-      zoomBy(1.6);
+      zoomBy(ZOOM_STEP);
     } else if (e.key === "-") {
       e.preventDefault();
-      zoomBy(1 / 1.6);
+      zoomBy(1 / ZOOM_STEP);
     } else if (e.key === "Escape") {
       if (point) go({ point: null });
     } else if (stops.length) {
@@ -460,8 +461,8 @@ export function NearView({ rover, data, near }: Props) {
               class="mp-zoom"
               canIn={canIn}
               canOut={canOut}
-              onIn={() => zoomBy(1.6)}
-              onOut={() => zoomBy(1 / 1.6)}
+              onIn={() => zoomBy(ZOOM_STEP)}
+              onOut={() => zoomBy(1 / ZOOM_STEP)}
               title={{ in: "Maximum zoom", out: "Minimum zoom: the view is about 200 km wide" }}
             />
             <button class="btn btn-sm" type="button" onClick={() => setView(fitView(bounds, W, H))}>
@@ -543,6 +544,9 @@ export function NearView({ rover, data, near }: Props) {
               )}
               {grid.map((g) => (
                 <g key={g.key}>
+                  {showBasemap && (
+                    <line class="g-line-under" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
+                  )}
                   <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
                   {shownLabels.has(g.key) && (
                     <text class="g-label" x={g.lx} y={g.ly}>

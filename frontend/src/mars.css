@@ -1,16 +1,4 @@
 /* Whole-Mars screen (/mars). Follows design/mockups/mars.html; tokens come from styles-base.css. */
-.mars-page {
-  --mars-line: rgb(29 26 23 / 0.28);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .mars-page {
-    --mars-line: rgb(238 232 225 / 0.3);
-  }
-}
-:root[data-theme="dark"] .mars-page {
-  --mars-line: rgb(238 232 225 / 0.3);
-}
-
 .mars-head {
   display: flex;
   flex-wrap: wrap;
@@ -110,8 +98,14 @@
   stroke: var(--map-grid);
   stroke-width: 1;
 }
+/* On imagery, dark or light: a thin faint light casing under each dark line, so the grid stays behind
+   the picture and the markers; a light rim round each label. */
+.mars-grid-under line {
+  stroke: rgb(255 255 255 / 0.28);
+  stroke-width: 2.4;
+}
 .mars-grid.on-imagery line {
-  stroke: var(--mars-line);
+  stroke: rgb(29 26 23 / 0.5);
 }
 .mars-grid line.mars-edge {
   stroke: var(--text-muted);
@@ -124,6 +118,16 @@
   stroke: var(--map-bg);
   stroke-width: 3px;
   stroke-linejoin: round;
+}
+.mars-grid.on-imagery .mars-gt {
+  fill: #1d1a17;
+  stroke: rgb(255 255 255 / 0.9);
+}
+.mars-gt-plate {
+  fill: var(--map-bg);
+}
+.mars-grid.on-imagery .mars-gt-plate {
+  fill: rgb(255 255 255 / 0.9);
 }
 .mars-leader {
   stroke: var(--text);
@@ -499,8 +503,32 @@
   .mars-detail {
     bottom: 54px;
   }
+  /* the map starts in the first screen */
+  .mars-head {
+    margin: var(--s2) 0;
+    row-gap: var(--s1);
+  }
+  .mars-head p {
+    font-size: var(--fs-sm);
+  }
+  .mars-tools {
+    row-gap: 0;
+    padding-block: var(--s1);
+  }
+  /* one line at 375 px */
   .mars-legend {
     margin-left: 0;
+    flex-wrap: nowrap;
+    gap: var(--s3);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+  }
+}
+/* narrower than one line of the legend */
+@media (max-width: 343px) {
+  .mars-legend {
+    flex-wrap: wrap;
+    row-gap: var(--s1);
   }
 }
 
@@ -518,12 +546,8 @@
   padding-left: 0;
   overflow-wrap: anywhere;
 }
-.mars-caption .imagery,
-.mars-live {
+.mars-caption .imagery {
   padding-top: var(--s2);
-}
-.mars-live {
-  min-height: 1em;
 }
 
 /* the list under the map */

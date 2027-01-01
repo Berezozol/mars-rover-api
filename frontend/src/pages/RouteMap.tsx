@@ -45,6 +45,7 @@ import {
   type Prepared,
   type View,
 } from "../lib/mapgeo";
+import { ZOOM_STEP } from "../lib/mapZoom";
 import { landingOf } from "../lib/landingSites";
 import { findStop, mapHref, stopPhotosHref } from "../lib/maplinks";
 import { marsQuery } from "../lib/marsView";
@@ -608,12 +609,12 @@ function RouteMapView({
     if (e.target !== e.currentTarget) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
-      zoomBy(1.6);
+      zoomBy(ZOOM_STEP);
       return;
     }
     if (e.key === "-") {
       e.preventDefault();
-      zoomBy(1 / 1.6);
+      zoomBy(1 / ZOOM_STEP);
       return;
     }
     if (e.key === "Escape") {
@@ -788,8 +789,8 @@ function RouteMapView({
                 class="mp-zoom"
                 canIn={canIn}
                 canOut={canOut}
-                onIn={() => zoomBy(1.6)}
-                onOut={() => zoomBy(1 / 1.6)}
+                onIn={() => zoomBy(ZOOM_STEP)}
+                onOut={() => zoomBy(1 / ZOOM_STEP)}
                 title={ZOOM_LIMIT_TITLES}
               />
               <button
@@ -890,6 +891,9 @@ function RouteMapView({
                 )}
                 {grid.map((g) => (
                   <g key={g.key}>
+                    {showBasemap && (
+                      <line class="g-line-under" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
+                    )}
                     <line class="g-line" x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} />
                     {shownLabels.has(g.key) && (
                       <text class="g-label" x={g.lx} y={g.ly}>

@@ -6,6 +6,9 @@ import type { StateUpdater } from "preact/hooks";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_PPU, zoomAt, type View } from "./mapgeo";
 
+/** How far (px) a finger may drift and still count as a tap. */
+const TAP_SLOP = 10;
+
 export function useMapWheel(
   mapRef: RefObject<HTMLElement | null>,
   setView: (u: StateUpdater<View>) => void,
@@ -21,7 +24,37 @@ export function useMapWheel(
   useEffect(() => {
     const el = mapRef.current;
     if (!el) return;
-    const on = () => setActive(true);
+    // The mouse activates on press. A finger activates only with a tap: one that moves is a swipe that
+    // scrolls the page. A second finger is a pinch and activates at once.
+    let tap: { id: number; x: number; y: number } | null = null;
+    // Fingers that went down on the map and are still down. Lifting is watched on the document: the
+    // touched node may be removed mid-touch.
+    const fingers = new Set<number>();
+    const moved = (e: PointerEvent) =>
+      !!tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLOP;
+    const on = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return setActive(true);
+      // A primary finger is the only one down: anything still listed was lost.
+      if (e.isPrimary) fingers.clear();
+      fingers.add(e.pointerId);
+      if (fingers.size > 1) {
+        tap = null;
+        setActive(true);
+      } else tap = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId === tap?.id && moved(e)) tap = null;
+    };
+    const up = (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      if (e.pointerId !== tap?.id) return;
+      if (!moved(e)) setActive(true);
+      tap = null;
+    };
+    const cancel = (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      if (e.pointerId === tap?.id) tap = null;
+    };
     // Focus counts only after a keyboard event (Tab, or Enter on a button), not after a mouse click elsewhere.
     let keyboard = false;
     const onKey = () => (keyboard = true);
@@ -36,6 +69,9 @@ export function useMapWheel(
       if (!el.contains(e.relatedTarget as Node | null)) setActive(false);
     };
     el.addEventListener("pointerdown", on);
+    document.addEventListener("pointermove", move, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", cancel, true);
     el.addEventListener("focusin", onFocus);
     el.addEventListener("focusout", blur);
     document.addEventListener("pointerdown", off);
@@ -43,6 +79,9 @@ export function useMapWheel(
     document.addEventListener("pointerdown", onPointer, true);
     return () => {
       el.removeEventListener("pointerdown", on);
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", cancel, true);
       el.removeEventListener("focusin", onFocus);
       el.removeEventListener("focusout", blur);
       document.removeEventListener("pointerdown", off);

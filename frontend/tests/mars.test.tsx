@@ -10,7 +10,7 @@ import { clearApiCache } from "../src/api/client";
 import { chooseGlobalLevel, parseGlobalManifest } from "../src/lib/basemap";
 import { nCols } from "../src/lib/globalGrid";
 import { LANDING_SITES } from "../src/lib/landingSites";
-import { zOfPpd } from "../src/lib/marsView";
+import { ppdOfZ, zOfPpd } from "../src/lib/marsView";
 import {
   CTX_CREDIT,
   KEY,
@@ -784,5 +784,293 @@ describe("mars review P2-8: a reload keeps the scale", () => {
     await onlyShown();
     expect(zoomOut().hasAttribute("disabled")).toBe(true);
     expect(covers(topTiles(), PHONE[1] / 2, 0, PHONE[0])).toBe(true);
+  });
+});
+
+// ----- docs/proposals/mars-p3-polish.md (`mars-p3 AC-N`) -----
+
+const gridLabels = () => screen.queryAllByTestId("grid-label");
+const attr = (el: Element, a: string) => Number(el.getAttribute(a));
+/** Labels of the meridians: the row at the bottom edge of the map, right of the parallel labels. */
+const lonLabels = () => gridLabels().filter((e) => attr(e, "y") >= H - 20 && attr(e, "x") > 100);
+
+describe("mars-p3 AC-2: no imagery north of 87 degrees", () => {
+  const NOTE = "No imagery north of 87\u00b0N";
+  /** An address at z=6 whose top edge is at latitude `top`. */
+  const withTop = (top: number) => `/mars?lat=${(top - H / 2 / ppdOfZ(6)).toFixed(3)}&lon=60&z=6`;
+
+  it("AC-2 the default view and a view whose top is at 86 degrees have no note", async () => {
+    openMars("/mars");
+    await onlyShown();
+    expect(screen.queryByTestId("no-imagery")).toBeNull();
+    cleanup();
+    clearApiCache();
+    openMars(withTop(86));
+    await onlyShown();
+    expect(screen.queryByTestId("no-imagery")).toBeNull();
+  });
+
+  it("AC-2 a view reaching above 87.3 degrees says so; moved south, the note goes", async () => {
+    openMars(withTop(88.5));
+    await onlyShown();
+    // the whole frame is above 87.3 degrees here: the edge is below it, the note must still be on screen
+    const note = screen.getByTestId("no-imagery");
+    expect(note.textContent).toBe(NOTE);
+    expect(attr(note, "y")).toBeGreaterThan(0);
+    expect(attr(note, "y")).toBeLessThan(H);
+    keyOn(mapEl(), "ArrowDown", 20);
+    await waitFor(() => expect(screen.queryByTestId("no-imagery")).toBeNull());
+  });
+
+  it("AC-2 with the 87.3 degree edge in the frame (z=4) the note stands just above it", async () => {
+    const top = 88.5;
+    openMars(`/mars?lat=${(top - H / 2 / ppdOfZ(4)).toFixed(3)}&lon=60&z=4`);
+    await onlyShown();
+    const edge = (top - 87.3) * ppdOfZ(4);
+    expect(edge).toBeGreaterThan(20);
+    expect(edge).toBeLessThan(H);
+    const y = attr(screen.getByTestId("no-imagery"), "y");
+    expect(y).toBeGreaterThan(0);
+    expect(y).toBeLessThan(edge);
+    expect(edge - y).toBeLessThan(30);
+  });
+});
+
+describe("mars-p3 AC-3: a grid label gives way to markers and 'Map edge'", () => {
+  it("AC-3 the meridian label under the Spirit marker is not drawn, the others are", async () => {
+    // 29 px per degree of longitude: the meridian 175 E runs 14 px left of Spirit; Spirit is 12 px above the bottom
+    const ppd = 29.4;
+    const m = openMars(
+      `/mars?lat=${(-14.572 + (H / 2 - 12) / ppd).toFixed(3)}&lon=170&z=${zOfPpd(ppd).toFixed(2)}`,
+    );
+    await loaded(m.calls);
+    await onlyShown();
+    const marker = markers("Spirit", "landing site")[0]!;
+    const mx = parseFloat(marker.style.left);
+    expect(parseFloat(marker.style.top)).toBeGreaterThan(H - 20);
+    await waitFor(() => expect(lonLabels().length).toBeGreaterThan(0));
+    // a label starts 4 px right of its meridian; these would lie across the marker
+    expect(lonLabels().filter((l) => attr(l, "x") > mx - 30 && attr(l, "x") < mx + 5)).toEqual([]);
+  });
+
+  it.each([
+    ["the default view", "/mars", false],
+    ["the default view, phone", "/mars", true],
+    ["the north edge", "/mars?lat=80&lon=0&z=4", false],
+    ["the south edge", "/mars?lat=-80&lon=0&z=4", false],
+  ] as const)("AC-3 %s: no grid label on a marker glyph or on 'Map edge'", async (_n, p, phone) => {
+    const m = phone ? onPhone(p) : openMars(p);
+    await loaded(m.calls);
+    await onlyShown();
+    // estimated boxes, smaller than the real ones: 5 px per character, 8 px above the baseline
+    const box = (e: Element) => ({
+      x0: attr(e, "x"),
+      x1: attr(e, "x") + 5 * (e.textContent ?? "").length,
+      y0: attr(e, "y") - 8,
+      y1: attr(e, "y"),
+    });
+    const hit = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) =>
+      a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const glyphs = [...mapEl().querySelectorAll<HTMLElement>(".mars-mk")].map((b) => {
+      const x = parseFloat(b.style.left);
+      const y = parseFloat(b.style.top);
+      return { x0: x - 6, x1: x + 6, y0: y - 6, y1: y + 6 };
+    });
+    const edges = within(mapEl()).queryAllByText("Map edge", { ignore: false }).map(box);
+    const grid = gridLabels().filter((e) => e.textContent !== "Map edge");
+    // on a phone every grid label of this view may give way
+    if (!phone) expect(grid.length).toBeGreaterThan(0);
+    for (const l of grid) {
+      for (const g of [...glyphs, ...edges])
+        expect(hit(box(l), g), l.textContent ?? "").toBe(false);
+    }
+  });
+});
+
+describe("mars-p3 AC-4: meridian labels stop at the real edge of the coordinate readout", () => {
+  // the meridian 100 E is at x = 1040 of a 1280 px map
+  const path = () => `/mars?lat=0&lon=${(100 - 400 / ppdOfZ(6)).toFixed(4)}&z=6`;
+  const near1040 = () => lonLabels().filter((l) => Math.abs(attr(l, "x") - 1044) < 8);
+
+  it("AC-4 a narrow readout (150 px): the label at x = 1044 is drawn, none reaches under it", async () => {
+    openMars(path(), { readout: 150 });
+    await onlyShown();
+    await waitFor(() => expect(near1040()).toHaveLength(1));
+    for (const l of lonLabels()) expect(attr(l, "x") + 30).toBeLessThanOrEqual(W - 150);
+  });
+
+  it("AC-4 a wide readout (420 px): no label reaches under it", async () => {
+    openMars(path(), { readout: 420 });
+    await onlyShown();
+    await waitFor(() => expect(near1040()).toHaveLength(0));
+    expect(lonLabels().length).toBeGreaterThan(0);
+    for (const l of lonLabels()) expect(attr(l, "x") + 30).toBeLessThanOrEqual(W - 420);
+  });
+});
+
+describe("mars-p3 AC-6: the centre is written on the screen once", () => {
+  it("AC-6 after a drag the announcement is for readers only; the readout shows the coordinates", async () => {
+    openMars("/mars?lat=0&lon=100&z=6");
+    await onlyShown();
+    drag(mapEl(), -100, 0);
+    const live = await screen.findByText(/View centre/i, {}, { timeout: 3000 });
+    expect(live.closest("[aria-live='polite']")).not.toBeNull();
+    expect(live.closest("[aria-hidden='true']")).toBeNull();
+    expect(live.closest(".visually-hidden, .sr-only"), "hidden from the screen").not.toBeNull();
+    const readout = screen.getByTestId("coord-readout");
+    expect(readout.closest(".visually-hidden, .sr-only")).toBeNull();
+    expect(readout.textContent).toMatch(/\u00b0/);
+  });
+});
+
+describe("mars-p3 AC-7: a swipe does not switch the map on, a tap does", () => {
+  /** An active map takes a plain wheel (the event is cancelled), an inactive one leaves it to the page. */
+  const takesWheel = () => !fireEvent.wheel(mapEl(), { deltaY: -120 });
+  const finger = (x: number, y: number, id = 7, isPrimary = true) => ({
+    pointerId: id,
+    pointerType: "touch",
+    isPrimary,
+    button: 0,
+    clientX: x,
+    clientY: y,
+  });
+  /** The listeners attach after the first paint: switch on by mouse and off again, so that "inactive" means something. */
+  const ready = async () => {
+    const mouse = { pointerId: 1, pointerType: "mouse", button: 0, clientX: 10, clientY: 10 };
+    await waitFor(() => {
+      fireEvent.pointerDown(mapEl(), mouse);
+      fireEvent.pointerUp(mapEl(), mouse);
+      expect(takesWheel()).toBe(true);
+    });
+    fireEvent.pointerDown(document.body, mouse);
+    await waitFor(() => expect(takesWheel()).toBe(false));
+  };
+
+  it.each(["pointercancel", "pointerup"] as const)(
+    "AC-7 a swipe that ends with %s leaves the map inactive",
+    async (end) => {
+      onPhone();
+      await onlyShown();
+      await ready();
+      fireEvent.pointerDown(mapEl(), finger(170, 250));
+      fireEvent.pointerMove(mapEl(), finger(170, 190));
+      fireEvent.pointerMove(mapEl(), finger(170, 130));
+      if (end === "pointerup") fireEvent.pointerUp(mapEl(), finger(170, 130));
+      else fireEvent.pointerCancel(mapEl(), finger(170, 130));
+      await settle();
+      expect(takesWheel()).toBe(false);
+    },
+  );
+
+  it("AC-7 a tap without movement switches it on", async () => {
+    onPhone();
+    await onlyShown();
+    await ready();
+    fireEvent.pointerDown(mapEl(), finger(170, 150));
+    fireEvent.pointerUp(mapEl(), finger(170, 150));
+    await settle();
+    expect(takesWheel()).toBe(true);
+  });
+
+  /** A phone screen with an inactive map. */
+  const inactive = async (path?: string) => {
+    const m = onPhone(path);
+    await onlyShown();
+    await ready();
+    return m;
+  };
+
+  it.each([
+    [9, true],
+    [11, false],
+  ] as const)("AC-7 a finger that moved %i px: map active = %s", async (dist, on) => {
+    await inactive();
+    fireEvent.pointerDown(mapEl(), finger(170, 150));
+    fireEvent.pointerMove(mapEl(), finger(170, 150 - dist));
+    fireEvent.pointerUp(mapEl(), finger(170, 150 - dist));
+    await settle();
+    expect(takesWheel()).toBe(on);
+  });
+
+  it("AC-7 a second finger switches the map on at once, before any finger is lifted", async () => {
+    await inactive();
+    fireEvent.pointerDown(mapEl(), finger(120, 150));
+    fireEvent.pointerDown(mapEl(), finger(220, 150, 8, false));
+    await settle();
+    expect(takesWheel()).toBe(true);
+  });
+
+  it("AC-7 a finger that already moved, then a second finger: a pinch, the map is on", async () => {
+    await inactive();
+    fireEvent.pointerDown(mapEl(), finger(120, 200));
+    fireEvent.pointerMove(mapEl(), finger(120, 140));
+    fireEvent.pointerDown(mapEl(), finger(220, 150, 8, false));
+    await settle();
+    expect(takesWheel()).toBe(true);
+  });
+
+  it("AC-7 a tap on a marker opens its card", async () => {
+    const m = await inactive("/mars?lat=-4.7&lon=137.36&z=4");
+    await loaded(m.calls);
+    const marker = markers("Curiosity", "current position")[0]!;
+    fireEvent.pointerDown(marker, finger(170, 150));
+    fireEvent.pointerUp(marker, finger(170, 150));
+    fireEvent.click(marker);
+    expect(await screen.findByRole("dialog", { name: "Curiosity" })).toBeTruthy();
+  });
+
+  it("AC-7 a touched node removed mid-touch: the next swipe does not switch the map on", async () => {
+    await inactive();
+    // its `pointerup` goes to the detached node and never reaches the map
+    const node = mapEl().appendChild(document.createElement("span"));
+    fireEvent.pointerDown(node, finger(170, 150));
+    node.remove();
+    fireEvent.pointerUp(node, finger(170, 150));
+    fireEvent.pointerDown(mapEl(), finger(170, 250, 9));
+    fireEvent.pointerMove(mapEl(), finger(170, 190, 9));
+    fireEvent.pointerCancel(mapEl(), finger(170, 130, 9));
+    await settle();
+    expect(takesWheel()).toBe(false);
+  });
+});
+
+describe("mars-p3 AC-8: which rovers have a route map", () => {
+  it("AC-8 the intro does not promise a map to every rover", async () => {
+    openMars("/mars");
+    await onlyShown();
+    const intro = screen.getByRole("heading", { level: 1, name: "Whole Mars" }).parentElement!;
+    expect(intro.textContent).not.toMatch(/any rover|every rover|each rover/i);
+  });
+
+  it("AC-8 the list links the route maps of Curiosity and Perseverance only", async () => {
+    const m = openMars("/mars");
+    await loaded(m.calls);
+    const row = (name: string) =>
+      screen
+        .getAllByText("Show on map")
+        .map((b) => b.closest("li")!)
+        .find((li) => li.textContent?.includes(name))!;
+    const mapLinks = (li: HTMLElement) =>
+      within(li)
+        .queryAllByRole("link")
+        .map((a) => a.getAttribute("href"))
+        .filter((h) => /\/map(\?|$)/.test(h ?? ""));
+    expect(mapLinks(row("Curiosity"))).toEqual(["/rovers/curiosity/map"]);
+    expect(mapLinks(row("Perseverance"))).toEqual(["/rovers/perseverance/map"]);
+    expect(mapLinks(row("Spirit"))).toEqual([]);
+    expect(mapLinks(row("Opportunity"))).toEqual([]);
+  });
+});
+
+describe("mars-p3 AC-10: the zoom step on /mars is 2", () => {
+  it.each([
+    ["the 'Zoom in' button", () => fireEvent.click(zoomIn()), 1],
+    ["the 'Zoom out' button", () => fireEvent.click(zoomOut()), -1],
+    ["the '+' key", () => keyOn(mapEl(), "+"), 1],
+  ] as const)("AC-10 %s changes z by one level", async (_n, press, by) => {
+    openMars("/mars?lat=0&lon=100&z=5");
+    await onlyShown();
+    press();
+    await waitFor(() => expect(view().z).toBeCloseTo(5 + by, 1));
   });
 });

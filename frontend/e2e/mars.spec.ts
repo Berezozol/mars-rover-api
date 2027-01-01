@@ -375,6 +375,8 @@ test.describe("mars: phone (375 x 812, touch)", () => {
     await touch(cdp, "touchEnd", []);
     await settleFrames(page);
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(y0);
+    // mars-p3 AC-7: the swipe did not switch the map on
+    expect(await mapLoc.evaluate((n) => getComputedStyle(n).touchAction)).not.toBe("none");
 
     // after a touch of the map `touch-action` is none and one finger drags the map without scrolling the page
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -830,5 +832,93 @@ test.describe("mars: review P2, phone", () => {
     await expect(zoomButton(page, "Zoom out")).toBeDisabled();
     await expect.poll(() => page.url()).toMatch(/z=-/); // the address follows the view with a delay
     await reloadKeepsScale(page);
+  });
+});
+
+// ----- docs/proposals/mars-p3-polish.md: what needs a real layout -----
+
+/** Pairs of boxes that cross: meridian and parallel labels against markers, their names, 'Map edge', the readout. */
+const gridClashes = (page: Page) =>
+  page.evaluate(() => {
+    const rects = (sel: string) =>
+      [...document.querySelectorAll(sel)].map((e) => ({
+        text: (e.textContent ?? "").trim(),
+        r: e.getBoundingClientRect(),
+      }));
+    const grid = rects('[data-testid="grid-label"]').filter((g) => g.text !== "Map edge");
+    const edges = [...document.querySelectorAll("svg text")]
+      .filter((e) => e.textContent?.trim() === "Map edge")
+      .map((e) => ({ text: "Map edge", r: e.getBoundingClientRect() }));
+    const others = [
+      ...rects(".mars-mk-ico"),
+      ...rects(".mars-lab"),
+      ...rects('[data-testid="coord-readout"]'),
+      ...edges,
+    ];
+    const hits: string[] = [];
+    for (const g of grid)
+      for (const o of others)
+        if (
+          g.r.left < o.r.right &&
+          o.r.left < g.r.right &&
+          g.r.top < o.r.bottom &&
+          o.r.top < g.r.bottom
+        )
+          hits.push(`${g.text} x ${o.text || "marker"}`);
+    return { grid: grid.length, hits };
+  });
+
+test.describe("mars-p3: grid labels (375 and 1280 px)", () => {
+  for (const q of [
+    "",
+    "?lat=0&lon=0&z=1",
+    "?lat=-80&lon=10&z=3",
+    "?lat=0&lon=100&z=6",
+    "?lat=0&lon=101.5&z=6",
+    "?lat=0&lon=103&z=6",
+  ]) {
+    test(`mars-p3 AC-3 AC-4 /mars${q}: no grid label under a marker, a name or the readout`, async ({
+      page,
+    }) => {
+      await setup(page);
+      await open(page, q);
+      const seen = await gridClashes(page);
+      expect(seen.grid).toBeGreaterThan(0);
+      expect(seen.hits).toEqual([]);
+    });
+  }
+
+  test("mars-p3 AC-6: the announcement of the centre takes no room on the screen", async ({
+    page,
+  }) => {
+    await setup(page);
+    await open(page, "?lat=0&lon=100&z=6");
+    const live = page.getByText(/View centre/);
+    await expect(live).toBeAttached();
+    const b = await boxOf(live.first());
+    expect(Math.min(b.width, b.height)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId("coord-readout")).toBeVisible();
+  });
+});
+
+test.describe("mars-p3: phone", () => {
+  test.beforeEach(() => test.skip(!isMobile(), "mobile only"));
+
+  test("mars-p3 AC-9: the legend is one line and the map starts at 320 px or higher", async ({
+    page,
+  }) => {
+    await setup(page);
+    await open(page);
+    const items = page.getByRole("group", { name: "Legend" }).locator(":scope > *");
+    await expect(items).toHaveCount(2);
+    const [a, b] = [await boxOf(items.nth(0)), await boxOf(items.nth(1))];
+    expect(Math.abs(a.y - b.y)).toBeLessThan(4);
+    // one line of text each
+    expect(Math.max(a.height, b.height)).toBeLessThan(30);
+    const map = await boxOf(page.getByRole("group", MAP));
+    const scrolled = await page.evaluate(() => window.scrollY);
+    expect(map.y + scrolled).toBeLessThanOrEqual(320);
+    const o = await horizontalOverflow(page);
+    expect(o.scrollWidth).toBeLessThanOrEqual(o.innerWidth);
   });
 });

@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../src/App";
+import { parseGlobalManifest, parseManifest, planBasemap } from "../src/lib/basemap";
 import type { Traverse, Waypoint } from "../src/api/types";
 import { fitView, prepare, project } from "../src/lib/mapgeo";
 import { curiosity, mockApi, perseverance, spirit } from "./helpers";
+import { marsManifest } from "./mars-helpers";
 import {
   CREDIT_BODY,
   makeManifest,
@@ -83,13 +85,14 @@ const locationOf = (rover: RoverId, latest: boolean) => ({
 type Handler = Parameters<typeof mockApi>[0][string];
 
 /** Opens the map of a rover; `manifest` answers /tiles/{rover}.json. */
-function openMap(rover: RoverId, manifest: Handler) {
+function openMap(rover: RoverId, manifest: Handler, mars?: Handler) {
   const m = mockApi({
     "/api/v2/rovers": { items: [perseverance, curiosity, spirit] },
     [`/api/v2/rovers/${rover}/traverse`]: traverseOf(rover),
     [`/api/v2/rovers/${rover}/location`]: (url: URL) =>
       locationOf(rover, url.searchParams.get("latest") === "true"),
     [`/tiles/${rover}.json`]: manifest,
+    ...(mars ? { "/tiles/mars.json": mars } : {}),
   });
   window.history.replaceState(null, "", `/rovers/${rover}/map`);
   const r = render(<App />);
@@ -453,5 +456,134 @@ describe("the committed reference description", () => {
     expect(m.levels.map((l) => l.z)).toEqual([5, 7]);
     expect(m.base).toBe("v1/curiosity");
     expect(m.tile_px).toBe(512);
+  });
+});
+
+// ----- docs/proposals/mars-p3-polish.md (`mars-p3 AC-N`), route map -----
+
+const zoomButton = (name: "Zoom in" | "Zoom out") =>
+  screen.getByRole("button", { name }) as HTMLButtonElement;
+const detail = () => screen.queryByTestId("detail-layer")?.querySelectorAll("image") ?? [];
+const marsTiles = () => tiles().filter((t) => hrefOf(t).includes("/mars/"));
+
+describe("mars-p3 AC-1: a small detail layer is not drawn", () => {
+  it.each<RoverId>(["curiosity", "perseverance"])(
+    "AC-1 %s: gone when under a quarter of the map width, the planet layer stays; back after zooming in",
+    async (rover) => {
+      openMap(rover, ok(rover), marsManifest());
+      await screen.findByRole("table");
+      await waitFor(() => expect(detail().length).toBeGreaterThan(0));
+      // width of the coverage of the rover layer in the 600 px canvas, at the first view
+      const raw = ok(rover);
+      const prep = prepare(traverseOf(rover), locationOf(rover, false) as never)!;
+      const view = fitView(prep.bounds, 600, 440);
+      const { min_lon, max_lon, min_lat } = raw.coverage;
+      let share =
+        (project(view, prep.kx, max_lon, min_lat)[0] -
+          project(view, prep.kx, min_lon, min_lat)[0]) /
+        600;
+      let steps = 0;
+      while (share >= 0.15) {
+        if (share > 0.4) expect(detail().length, `share ${share}`).toBeGreaterThan(0);
+        fireEvent.click(zoomButton("Zoom out"));
+        share /= 2; // AC-10: the step of the buttons
+        steps++;
+        await settle();
+      }
+      await waitFor(() => expect(detail()).toHaveLength(0));
+      expect(tiles().filter((t) => hrefOf(t).includes(`/${rover}/`))).toHaveLength(0);
+      expect(marsTiles().length).toBeGreaterThan(0);
+      for (let i = 0; i < steps; i++) fireEvent.click(zoomButton("Zoom in"));
+      await waitFor(() => expect(detail().length).toBeGreaterThan(0));
+    },
+  );
+});
+
+describe("mars-p3 AC-1: the threshold of planBasemap is a quarter of the view width", () => {
+  const W = 600;
+  const rover = parseManifest(makeManifest("curiosity"), "curiosity")!;
+  const global = parseGlobalManifest(marsManifest())!;
+  const { min_lon, max_lon, min_lat, max_lat } = makeManifest("curiosity").coverage;
+  const lat = (min_lat + max_lat) / 2;
+  const kx = Math.cos((lat * Math.PI) / 180);
+  /** A view centred on the rover layer in which that layer is `share` of the width. */
+  const plan = (share: number, globalMap: typeof global | null = global) => {
+    const ppu = (share * W) / (rover.lonSpan! * kx);
+    const view = { W, H: 440, ppu, cx: ((min_lon + max_lon) / 2) * kx, cy: -lat };
+    return planBasemap(rover, globalMap, view, kx, 1);
+  };
+
+  it("AC-1 just under a quarter: no rover tiles and no rover credit, the planet layer is there", () => {
+    const p = plan(0.249);
+    expect(p.rover.flat()).toHaveLength(0);
+    expect(p.credits).not.toContain(rover.credit);
+    expect(p.mars.flat().length).toBeGreaterThan(0);
+  });
+
+  it("AC-1 just over a quarter: the rover layer is drawn and credited", () => {
+    const p = plan(0.251);
+    expect(p.rover.flat().length).toBeGreaterThan(0);
+    expect(p.credits).toContain(rover.credit);
+  });
+
+  it("AC-1 without the planet layer a small rover layer is still drawn", () => {
+    expect(plan(0.249, null).rover.flat().length).toBeGreaterThan(0);
+  });
+});
+
+describe("mars-p3 AC-7: route map, a swipe does not switch it on, a tap does", () => {
+  const takesWheel = () => !fireEvent.wheel(mapSvg(), { deltaY: -120 });
+  const finger = (y: number) => ({
+    pointerId: 7,
+    pointerType: "touch",
+    isPrimary: true,
+    button: 0,
+    clientX: 300,
+    clientY: y,
+  });
+  /** The listeners attach after the first paint: switch on by mouse and off again, so that "inactive" means something. */
+  const ready = async () => {
+    const mouse = { pointerId: 1, pointerType: "mouse", button: 0, clientX: 10, clientY: 10 };
+    await waitFor(() => {
+      fireEvent.pointerDown(mapSvg(), mouse);
+      fireEvent.pointerUp(mapSvg(), mouse);
+      expect(takesWheel()).toBe(true);
+    });
+    fireEvent.pointerDown(document.body, mouse);
+    await waitFor(() => expect(takesWheel()).toBe(false));
+  };
+
+  it("AC-7 a swipe leaves the map inactive, a tap without movement switches it on", async () => {
+    openMap("curiosity", ok());
+    await screen.findByRole("table");
+    await ready();
+    fireEvent.pointerDown(mapSvg(), finger(300));
+    fireEvent.pointerMove(mapSvg(), finger(240));
+    fireEvent.pointerCancel(mapSvg(), finger(180));
+    await settle();
+    expect(takesWheel()).toBe(false);
+    fireEvent.pointerDown(mapSvg(), finger(220));
+    fireEvent.pointerUp(mapSvg(), finger(220));
+    await settle();
+    expect(takesWheel()).toBe(true);
+  });
+});
+
+describe("mars-p3 AC-10: the zoom step of the route map is 2", () => {
+  const width = () => num(tileEl("/7/0/0.webp")!, "width") - 0.5; // 0.5 px of overlap
+
+  it.each([
+    ["the 'Zoom in' button", () => fireEvent.click(zoomButton("Zoom in"))],
+    [
+      "the '+' key",
+      () => fireEvent.keyDown(screen.getByRole("group", { name: /^Route map/ }), { key: "+" }),
+    ],
+  ] as const)("AC-10 %s doubles the scale", async (_n, press) => {
+    openMap("curiosity", ok());
+    await screen.findByRole("table");
+    await waitForTiles();
+    const before = width();
+    press();
+    await waitFor(() => expect(width() / before).toBeCloseTo(2, 2));
   });
 });

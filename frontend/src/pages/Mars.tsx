@@ -48,6 +48,7 @@ import {
 } from "../lib/marsView";
 import { scaleBar, scaleLabel, type View } from "../lib/mapgeo";
 import { useMapWheel } from "../lib/useMapWheel";
+import { ZOOM_STEP } from "../lib/mapZoom";
 import { Link, replaceKeepingState, useLocation } from "../router";
 import "../mars.css";
 
@@ -60,12 +61,18 @@ const LABEL_SIDE: Record<string, LabelSide> = {
   opportunity: "r",
 };
 const FALLBACK_SIDES: LabelSide[] = ["t", "b", "r", "l", "bs", "be"];
+/** The planet imagery ends here; above it the map is empty (degrees north). */
+const IMAGERY_NORTH = 87.3;
+const NO_IMAGERY_TEXT = "No imagery north of 87°N";
+/** Width of the coordinates plate until it is measured. */
+const READOUT_WIDTH = 274;
+/** Advance of one character of the 11 px monospace grid labels. */
+const GRID_CHAR = 6.6;
 /** Rovers whose own route map exists (the others have only the landing site here). */
 const HAS_MAP = new Set(["curiosity", "perseverance"]);
 const BASEMAP_KEY = "solindex.map.basemap";
 const FALLBACK_SIZE = { W: 1000, H: 560 };
 const KEY_STEP = 60;
-const ZOOM_STEP = 2;
 const MARKER_MARGIN = 80;
 /** Pixels per degree from which the view counts as close: route map link, "landing" by every pair. */
 const NEAR_PPD = 25;
@@ -456,6 +463,24 @@ export function Mars() {
     mapRef.current?.scrollIntoView?.({ block: "nearest" });
   };
 
+  // The real width of the coordinates plate: grid labels stop before it.
+  const readoutRef = useRef<HTMLDivElement>(null);
+  const [readoutW, setReadoutW] = useState(READOUT_WIDTH);
+  useLayoutEffect(() => {
+    const el = readoutRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0 && w < W) setReadoutW(w);
+    };
+    measure();
+    // Its text changes with the position; without ResizeObserver the first measure stays.
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [W]);
+
   // ----- drawing -----
   const lines = useMemo(() => {
     const ppx = pos.ppd * kx;
@@ -469,13 +494,14 @@ export function Mars() {
     const latB = pos.lat - H / 2 / pos.ppd;
     const planetBottom = screenY(pos, H, -90);
     const ly = Math.min(H - 8, planetBottom - 8);
-    const readoutLeft = W - 220;
+    const readoutLeft = W - 12 - readoutW;
     for (let i = Math.ceil(lonL / sLon); i * sLon <= lonR && i < 100000; i++) {
       const lon = i * sLon;
       const x = W / 2 + (lon - pos.lon) * ppx;
       out.push({ key: `lo${i}`, x1: x, y1: 0, x2: x, y2: H });
-      if (!(ly > H - 40 && x + 48 > readoutLeft)) {
-        labels.push({ key: `lol${i}`, x: x + 4, y: ly, text: fmtLon(lon, stepDigits(sLon)) });
+      const text = fmtLon(lon, stepDigits(sLon));
+      if (!(ly > H - 40 && x + 4 + text.length * GRID_CHAR > readoutLeft - 4)) {
+        labels.push({ key: `lol${i}`, x: x + 4, y: ly, text });
       }
     }
     const labelX = phone ? 6 : 66;
@@ -503,13 +529,14 @@ export function Mars() {
         labels.push({
           key: `edget${lat}`,
           x: labelX,
-          y: lat > 0 ? y + 14 : y - 18,
+          // The lower one stands clear of the row of meridian labels.
+          y: lat > 0 ? y + 14 : y - 22,
           text: "Map edge",
         });
       }
     }
     return { out, labels };
-  }, [pos, kx, W, H, phone]);
+  }, [pos, kx, W, H, phone, readoutW]);
 
   // Tiles are in the 0..360 frame of the grid: their x is measured from the centre as an east longitude.
   const tileX = (lon: number, k: number) => W / 2 + (lon + 360 * k - east) * pos.ppd * kx;
@@ -655,6 +682,42 @@ export function Mars() {
     );
   }
 
+  // Above the last latitude with imagery the map is empty: say why, just over that edge but always
+  // below the "Map edge" line and its label, and inside the frame, above the coordinates plate.
+  const noImagery =
+    showBasemap && pos.lat + H / 2 / pos.ppd > IMAGERY_NORTH
+      ? {
+          x: W / 2,
+          y: Math.min(
+            H - 46,
+            Math.max(
+              14,
+              screenY(pos, H, IMAGERY_NORTH) - 6,
+              screenY(pos, H, 90) > -1 ? screenY(pos, H, 90) + 30 : 0,
+            ),
+          ),
+        }
+      : null;
+
+  // A grid label gives way to the markers, their names, "Map edge" and the note above.
+  const gridBox = (l: { x: number; y: number; text: string }): Box => ({
+    x0: l.x,
+    x1: l.x + l.text.length * GRID_CHAR,
+    y0: l.y - 9,
+    y1: l.y + 3,
+  });
+  const edgeLabels = lines.labels.filter((l) => l.key.startsWith("edge"));
+  const occupied: Box[] = [...taken, ...edgeLabels.map(gridBox)];
+  if (noImagery) {
+    const w = NO_IMAGERY_TEXT.length * GRID_CHAR;
+    occupied.push(gridBox({ x: noImagery.x - w / 2, y: noImagery.y, text: NO_IMAGERY_TEXT }));
+  }
+  const gridLabels = lines.labels.filter((l) => {
+    if (l.key.startsWith("edge")) return false;
+    const a = gridBox(l);
+    return !occupied.some((b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1);
+  });
+
   const loading = globalMap === undefined;
   const hint = hintFor ? roverName(hintFor, roverList) : null;
 
@@ -693,7 +756,7 @@ export function Mars() {
       <div class="mars-head">
         <h1>Whole Mars</h1>
         <p class="muted">
-          Pan across the planet and jump to any rover&rsquo;s map. Select a marker for details.
+          Pan the planet and select a marker. Curiosity and Perseverance have route maps.
         </p>
       </div>
 
@@ -772,15 +835,49 @@ export function Mars() {
                 ))}
               </g>
             )}
+            {showBasemap && (
+              <g class="mars-grid-under">
+                {lines.out.map((l) => (
+                  <line key={l.key} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+                ))}
+              </g>
+            )}
             <g class={showBasemap ? "mars-grid on-imagery" : "mars-grid"}>
               {lines.out.map((l) => (
                 <line key={l.key} class={l.cls} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
               ))}
-              {lines.labels.map((l) => (
+              {edgeLabels.map((l) => (
                 <text key={l.key} class="mars-gt" x={l.x} y={l.y}>
                   {l.text}
                 </text>
               ))}
+              {gridLabels.map((l) => (
+                <text key={l.key} class="mars-gt" x={l.x} y={l.y} data-testid="grid-label">
+                  {l.text}
+                </text>
+              ))}
+              {noImagery && (
+                <>
+                  {/* a plate: no grid line runs through the note */}
+                  <rect
+                    class="mars-gt-plate"
+                    x={noImagery.x - (NO_IMAGERY_TEXT.length * GRID_CHAR) / 2 - 4}
+                    y={noImagery.y - 11}
+                    width={NO_IMAGERY_TEXT.length * GRID_CHAR + 8}
+                    height={15}
+                    rx={2}
+                  />
+                  <text
+                    class="mars-gt"
+                    x={noImagery.x}
+                    y={noImagery.y}
+                    text-anchor="middle"
+                    data-testid="no-imagery"
+                  >
+                    {NO_IMAGERY_TEXT}
+                  </text>
+                </>
+              )}
             </g>
             {leaders}
           </svg>
@@ -814,7 +911,7 @@ export function Mars() {
               <Link href={`/rovers/${hintFor}/map`}>Open the {hint} route map</Link>
             </div>
           )}
-          <div class="mars-readout" aria-hidden="true">
+          <div class="mars-readout" ref={readoutRef} aria-hidden="true" data-testid="coord-readout">
             <span>
               {fmtLat(pos.lat)} {fmtLon(pos.lon)}
             </span>
@@ -841,7 +938,7 @@ export function Mars() {
         <div class="mars-caption">
           {showBasemap && credits.length > 0 && <BasemapCredit credit={credits} />}
           {!showBasemap && globalMap && <span class="imagery">Basemap hidden</span>}
-          <span id="mars-live" class="mars-live" aria-live="polite">
+          <span id="mars-live" class="visually-hidden" aria-live="polite">
             {live}
           </span>
         </div>
@@ -896,6 +993,15 @@ export function Mars() {
                       >
                         Show on map
                       </button>
+                      {HAS_MAP.has(id) && (
+                        <Link
+                          class="btn"
+                          href={`/rovers/${id}/map`}
+                          aria-describedby={`mars-rl-${id}`}
+                        >
+                          Route map
+                        </Link>
+                      )}
                     </div>
                   </li>,
                 ];

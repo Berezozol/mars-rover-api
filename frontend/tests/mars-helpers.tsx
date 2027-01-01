@@ -104,6 +104,8 @@ export interface Opts {
   basemap?: "off";
   /** A screen of at most 640 px (`matchMedia` answers yes to max-width queries). */
   phone?: boolean;
+  /** Width in px of the coordinate readout (bottom right corner, 8 px from the edges). */
+  readout?: number;
 }
 
 /** jsdom has no `matchMedia`; without it the screen is a wide one. */
@@ -145,9 +147,40 @@ export function fakeLayout(w: number, h: number) {
   );
 }
 
+/** As `fakeLayout`, but the coordinate readout has its own box: `rw` px wide in the bottom right corner. */
+function fakeReadout(w: number, h: number, rw: number) {
+  const isReadout = (el: Element) => el.getAttribute("data-testid") === "coord-readout";
+  const rect = (x: number, y: number, width: number, height: number) =>
+    ({
+      x,
+      y,
+      left: x,
+      top: y,
+      right: x + width,
+      bottom: y + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return isReadout(this) ? rect(w - 8 - rw, h - 32, rw, 24) : rect(0, 0, w, h);
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return isReadout(this) ? rw : w;
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return isReadout(this) ? w - 8 - rw : 0;
+  });
+}
+
 export function openMars(path = "/mars", o: Opts = {}) {
   const [w, h] = o.size ?? [1280, 560];
-  fakeLayout(w, h);
+  if (o.readout === undefined) fakeLayout(w, h);
+  else fakeReadout(w, h, o.readout);
   fakeMedia(o.phone ?? false);
   if (o.basemap) window.localStorage.setItem(KEY, o.basemap);
   else window.localStorage.removeItem(KEY);

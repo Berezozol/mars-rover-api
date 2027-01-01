@@ -30,6 +30,8 @@ export interface Basemap {
   origin: { lon: number; lat: number };
   levels: BasemapLevel[];
   credit: string;
+  /** Width of the imagery in degrees of longitude (always set by `parseManifest`). */
+  lonSpan?: number;
 }
 
 export interface TileRef {
@@ -105,7 +107,21 @@ export function parseManifest(json: unknown, rover: string): Basemap | null {
     origin: { lon: origin.lon, lat: origin.lat },
     levels: out,
     credit: credit.trim(),
+    lonSpan: lonSpanOf(json.coverage, out[out.length - 1]!),
   };
+}
+
+/** `coverage` of the manifest; without a usable one, the columns of the finest level. */
+function lonSpanOf(coverage: unknown, finest: BasemapLevel): number {
+  if (isObj(coverage) && isNum(coverage.min_lon) && isNum(coverage.max_lon)) {
+    const span = coverage.max_lon - coverage.min_lon;
+    if (span > 0) return span;
+  }
+  const ranges = Object.values(finest.rows).flat();
+  if (ranges.length === 0) return 0;
+  const from = ranges.reduce((a, [x]) => Math.min(a, x), Infinity);
+  const to = ranges.reduce((a, [, x]) => Math.max(a, x), -Infinity);
+  return (to - from + 1) * 512 * finest.dlon;
 }
 
 export const levelOf = (m: Basemap, z: number): BasemapLevel | undefined =>
@@ -443,7 +459,8 @@ export function planBasemap(
   dpr: number,
 ): BasemapPlan {
   const plan: BasemapPlan = { mars: [], rover: [], credits: [] };
-  if (rover) {
+  // A rover layer narrower than a quarter of the map is only a blot on the planet layer: not drawn.
+  if (rover && !(globalMap && (rover.lonSpan ?? Infinity) * kx * view.ppu < view.W / 4)) {
     const z = chooseLevel(rover, view.ppu, dpr);
     if (levelOf(rover, z - 2))
       plan.rover.push(visibleTiles(rover, z - 2, view, kx, 64, UNDER_MAX_TILES));

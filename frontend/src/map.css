@@ -60,8 +60,11 @@
 .mp-zoom button:hover:not(:disabled) {
   background: var(--surface-2);
 }
+/* The same look as the disabled button of the /mars map. */
 .mp-zoom button:disabled {
-  opacity: 0.5;
+  background: var(--surface-2);
+  border-style: dashed;
+  color: var(--text-faint);
   cursor: not-allowed;
 }
 @media (max-width: 640px) {
@@ -346,6 +349,10 @@ input[aria-invalid="true"] {
 }
 .mp-table td button {
   all: unset;
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 36px;
   cursor: pointer;
   color: var(--accent);
   text-decoration: underline;
@@ -621,13 +628,24 @@ input[aria-invalid="true"] {
   stroke-width: 3px;
   stroke-linejoin: round;
 }
-.has-basemap .g-line {
-  stroke: rgb(255 255 255 / 0.35);
+/* a dark line over a thin faint light casing, as on /mars */
+.g-line-under {
+  stroke: rgb(255 255 255 / 0.28);
+  stroke-width: 2.4;
 }
-.has-basemap .g-label,
+.has-basemap .g-line {
+  stroke: rgb(29 26 23 / 0.5);
+}
 .has-basemap .scale-text {
   paint-order: stroke;
   stroke: var(--map-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.has-basemap .g-label {
+  fill: #1d1a17;
+  paint-order: stroke;
+  stroke: rgb(255 255 255 / 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }

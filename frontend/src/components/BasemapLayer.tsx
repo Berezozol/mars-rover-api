@@ -75,17 +75,20 @@ export function BasemapLayer({
             )}
           </g>
         ))}
-      {basemap &&
-        plan.rover.map((tiles, i) => (
-          <g key={`rover${i}`}>
-            {draw(
-              "rover",
-              tiles,
-              (t) => tileHref(basemap, t.z, t.x, t.y),
-              (t) => tileBounds(basemap, t.z, t.x, t.y),
-            )}
-          </g>
-        ))}
+      {basemap && plan.rover.length > 0 && (
+        <g data-testid="detail-layer">
+          {plan.rover.map((tiles, i) => (
+            <g key={`rover${i}`}>
+              {draw(
+                "rover",
+                tiles,
+                (t) => tileHref(basemap, t.z, t.x, t.y),
+                (t) => tileBounds(basemap, t.z, t.x, t.y),
+              )}
+            </g>
+          ))}
+        </g>
+      )}
     </g>
   );
 }
