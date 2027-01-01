@@ -5,7 +5,7 @@ import { StatusBadge, TubeLink } from "../components/SampleParts";
 import { ViewTabs } from "../components/ViewTabs";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
-import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { mapHref } from "../lib/maplinks";
 import {
   countSamples,
@@ -22,12 +22,21 @@ import {
 } from "../lib/samples";
 import { Link, useHash, useQueryParam, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useRoverHead } from "../seo/useRoverHead";
+import { PageLead } from "../components/PageLead";
 
 export function Samples({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(roverTitle("Samples", roverId, rovers));
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  const head = useRoverHead(roverId, rovers);
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   const rover = rovers.data.find((r) => r.id === roverId);
   const back = (
     <Link class="btn btn-sm" href="/">
@@ -62,7 +71,7 @@ export function Samples({ roverId }: { roverId: string }) {
       </EmptyState>
     );
   }
-  return <SamplesView rover={rover} />;
+  return <SamplesView rover={rover} lead={head.lead} />;
 }
 
 /** 29 / 29 and 30 / 29, 30 and 31 */
@@ -77,7 +86,7 @@ const TYPES: TypeFilter[] = ["rock_core", "regolith", "atmospheric"];
 const parseStatus = (raw: string) => STATUSES.find((x) => x === raw);
 const parseType = (raw: string) => TYPES.find((x) => x === raw);
 
-function SamplesView({ rover }: { rover: Rover }) {
+function SamplesView({ rover, lead }: { rover: Rover; lead: string[] | null }) {
   const [state, retry] = useAsync(() => api.samples(rover.id), [rover.id]);
   const [status, setStatus] = useQueryParam<StatusFilter>("status", parseStatus, "all");
   const [type, setType] = useQueryParam<TypeFilter>("type", parseType, "all");
@@ -122,6 +131,7 @@ function SamplesView({ rover }: { rover: Rover }) {
       <ViewTabs rover={rover.id} name={rover.name} current="samples" />
 
       <h1>{rover.name} rock samples</h1>
+      <PageLead lead={lead} />
       <p class="muted" style={{ maxWidth: "70ch" }}>
         Sample tubes sealed by the rover, one row per tube. Open a sample’s photos to see everything
         taken that sol, or the photos of the tube itself (camera CACHECAM).

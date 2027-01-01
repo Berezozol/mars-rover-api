@@ -5,9 +5,11 @@ import { RoverTabs } from "../components/RoverTabs";
 import { ViewTabs } from "../components/ViewTabs";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt } from "../lib/format";
-import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useRoverHead } from "../seo/useRoverHead";
+import { PageLead } from "../components/PageLead";
 
 const MAX_CHART_SOLS = 1000;
 const TABLE_ROWS = 20;
@@ -38,9 +40,16 @@ function parseSolParam(v: string | null): number | undefined | "bad" {
 
 export function Timeline({ roverId }: { roverId: string }) {
   const [rovers, reloadRovers] = useRovers();
-  useTitle(roverTitle("Timeline", roverId, rovers));
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reloadRovers} />;
+  const head = useRoverHead(roverId, rovers);
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reloadRovers} />
+      </>
+    );
+  }
   const rover = rovers.data.find((r) => r.id === roverId);
   if (!rover) {
     return (
@@ -61,8 +70,7 @@ export function Timeline({ roverId }: { roverId: string }) {
     <>
       <RoverTabs rovers={rovers.data} current={rover.id} to={(id) => `/rovers/${id}/timeline`} />
       <ViewTabs rover={rover.id} name={rover.name} current="timeline" />
-      <h1>{rover.name} mission timeline</h1>
-      <p class="muted">Photos received per sol since landing. Select a sol to browse its photos.</p>
+      <PageLead h1={head.h1} lead={head.lead} class="muted" />
       {rover.max_sol === null ? (
         <EmptyState title="No photos yet">This rover has no imported photos.</EmptyState>
       ) : (

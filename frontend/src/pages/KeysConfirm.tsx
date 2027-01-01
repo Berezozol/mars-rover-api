@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
 import type { IssuedKey } from "../api/types";
 import { KeyBox, KeyError, SaveNowWarning } from "../components/KeyParts";
-import { useTitle } from "../lib/hooks";
 import { clearLinkFlag, fmtUtc, takeLinkFlag, takeToken, useNoReferrer } from "../lib/keys";
 import { Link } from "../router";
+import { useHead } from "../seo/head";
 
 type Phase =
   | { name: "ready" }
@@ -21,7 +21,7 @@ type Phase =
  * when the visitor presses the button, so mail scanners that open the link spend nothing.
  */
 export function KeysConfirm() {
-  useTitle("Show my key — Sol Index");
+  useHead({});
   useNoReferrer();
   // Read and removed once, on the first render; kept only in this component's state.
   const [link] = useState(() => {

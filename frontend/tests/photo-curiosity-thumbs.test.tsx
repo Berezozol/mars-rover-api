@@ -44,10 +44,13 @@ function openCuriosity(small: string | null, siblings = 1) {
 
 const mainImage = () => screen.getByAltText(/frame from Curiosity/) as HTMLImageElement;
 
+// While loading the page already has its `h1` ("Photo {id}"): wait for the final one.
+const TITLE = photo(1).title!;
+
 describe("Curiosity thumbnails (AC-8)", () => {
   it("AC-8: card with small set and medium/large null shows full by default", async () => {
     openCuriosity(THUMB);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect(mainImage().getAttribute("src")).toBe(FULL);
     expect((screen.getByLabelText("Full") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Small") as HTMLInputElement).checked).toBe(false);
@@ -58,7 +61,7 @@ describe("Curiosity thumbnails (AC-8)", () => {
 
   it("AC-8: Small stays available on the card and can be chosen explicitly", async () => {
     openCuriosity(THUMB);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     const small = screen.getByLabelText("Small") as HTMLInputElement;
     expect(small.disabled).toBe(false);
     expect((screen.getByLabelText("Medium") as HTMLInputElement).disabled).toBe(true);
@@ -69,7 +72,7 @@ describe("Curiosity thumbnails (AC-8)", () => {
 
   it("AC-8: grid tile of a Curiosity photo uses small", async () => {
     openCuriosity(THUMB, 2);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     // tiles of the "same camera" strip; the card's own image has "frame from" in its alt
     const tiles = await screen.findAllByAltText(/^Mast Camera Left, sol 5066, .* UTC$/);
     expect(tiles.map((t) => t.getAttribute("src"))).toEqual([
@@ -81,7 +84,7 @@ describe("Curiosity thumbnails (AC-8)", () => {
 
   it("AC-8: a Curiosity photo with small null still shows the card with full", async () => {
     openCuriosity(null);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect(mainImage().getAttribute("src")).toBe(FULL);
     expect((screen.getByLabelText("Full") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Small") as HTMLInputElement).disabled).toBe(true);
@@ -114,7 +117,7 @@ describe("Curiosity thumbnails (AC-8)", () => {
     });
     window.history.replaceState(null, "", "/photos/81234");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect((screen.getByLabelText("Medium") as HTMLInputElement).checked).toBe(true);
     expect(screen.getByAltText(/frame from Perseverance/).getAttribute("src")).toBe(
       "https://img.example/81234_800.jpg",

@@ -152,3 +152,8 @@ class LogCapture(logging.Handler):
 
     def warnings(self) -> list[logging.LogRecord]:
         return [r for r in self.records if r.levelno >= logging.WARNING]
+
+    def routes_warnings(self) -> list[logging.LogRecord]:
+        """Warnings other than the one about seo.json: these builds have none, and that is
+        logged once on its own (search visibility, AC-10)."""
+        return [r for r in self.warnings() if not r.getMessage().startswith("No usable seo.json")]

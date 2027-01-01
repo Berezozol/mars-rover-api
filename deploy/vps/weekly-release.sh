@@ -249,16 +249,19 @@ smoke_url() {
 }
 
 # deploy/smoke.py of the clone, in the app image of tag $1 (it has httpx), against the public
-# address resolved to this host, so the request passes through Caddy.
+# address resolved to this host, so the request passes through Caddy. Further arguments go to
+# smoke.py: --require-search only for the version being released (the one before it and the one
+# after a rollback may predate the search pages).
 smoke() {
   local tag="$1" url host rc=0
+  shift
   url="$(smoke_url)"
   host="${url#*://}"
   host="${host%%[/:]*}"
   run_limited "$SMOKE_TIMEOUT" docker run --rm --name "$smoke_name" --pull=never --network host --add-host "$host:127.0.0.1" --read-only \
     --cap-drop ALL --security-opt no-new-privileges \
     -v "$REPO_DIR/deploy/smoke.py:/smoke.py:ro" \
-    "mars-rover-api:$tag" python /smoke.py --require-site-404 "$url" || rc=$?
+    "mars-rover-api:$tag" python /smoke.py --require-site-404 "$@" "$url" || rc=$?
   # timeout(1) killed only the client: the container would stay.
   if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
     log "the smoke test did not finish in $SMOKE_TIMEOUT s"
@@ -440,7 +443,7 @@ main() {
     why="APP_TAG is not the released commit after update.sh"
   elif ! health_ok; then
     why="/health is not ok after the switch"
-  elif ! smoke "$now"; then
+  elif ! smoke "$now" --require-search; then
     why="the smoke test failed"
   fi
   [[ -z "$why" ]] || rollback "$why"

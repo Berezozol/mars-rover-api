@@ -11,13 +11,15 @@ import {
 } from "../components/SolRadiationDaily";
 import { SolRadiationHourly, useHourlyRadiation } from "../components/SolRadiationHourly";
 import { EmptyState, ErrorAlert } from "../components/States";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { fallbackLat, hemisphereOf, hhmm, seasonOf, sunTimes } from "../lib/marsSeason";
 import { RAD_ROVER } from "../lib/radiation";
 import { type ChartDef, chartDefs, fmtNum, hourLabel, readoutOf } from "../lib/solReport";
 import { WEATHER_ROVERS, isPartial } from "../lib/weather";
 import { Link } from "../router";
 import { NotFound } from "./NotFound";
+import { serverPage, useHead } from "../seo/head";
+import { PageLead } from "../components/PageLead";
 
 interface Props {
   rover: string;
@@ -118,14 +120,22 @@ function HourBar({ cur, setCur }: { cur: Cursor; setCur: Dispatch<StateUpdater<C
 export function SolReport({ rover, sol }: Props) {
   const wr = WEATHER_ROVERS.find((r) => r.id === rover);
   const name = wr?.name ?? rover.charAt(0).toUpperCase() + rover.slice(1);
-  useTitle(`${name} sol ${sol} conditions — Sol Index`);
+  // With weather data, `Report` keeps the head: it learns whether the sol exists.
+  const { lead } = useHead({ rover, rover_name: name }, { off: !!wr });
 
-  if (!wr) return <NoWeather rover={rover} name={name} sol={sol} />;
-  return <Report rover={rover} name={name} sol={sol} />;
+  if (!wr) return <NoWeather rover={rover} name={name} sol={sol} lead={lead} />;
+  return <Report rover={rover} name={name} sol={sol} lead={lead} />;
+}
+
+interface PageProps {
+  rover: string;
+  name: string;
+  sol: number;
+  lead: string[] | null;
 }
 
 /** A rover without weather data: its page says so; an id the API does not know is "not found". */
-function NoWeather({ rover, name, sol }: { rover: string; name: string; sol: number }) {
+function NoWeather({ rover, name, sol, lead }: PageProps) {
   const [rovers] = useRovers();
   if (rovers.status === "ok" && !rovers.data.some((r) => r.id === rover)) return <NotFound />;
   {
@@ -136,6 +146,7 @@ function NoWeather({ rover, name, sol }: { rover: string; name: string; sol: num
           <h1 id="srH">
             {name} · sol {sol}
           </h1>
+          <PageLead lead={lead} />
         </section>
         <div style={{ marginTop: "16px" }}>
           <EmptyState
@@ -164,14 +175,34 @@ function Crumbs({ rover, name, sol }: { rover: string; name: string; sol: number
   );
 }
 
-function Report({ rover, name, sol }: { rover: string; name: string; sol: number }) {
+function Report({ rover, name, sol, lead }: PageProps) {
   const [detail, retry] = useAsync((signal) => api.weatherSol(rover, sol, signal), [rover, sol]);
   const [loc] = useAsync((signal) => api.locationLatest(rover, signal).catch(() => null), [rover]);
   const lat = loc.status === "ok" ? (loc.data?.items?.[0]?.lat ?? null) : null;
   const credit = (detail.status === "ok" && detail.data.credit) || CREDIT_NEUTRAL;
 
+  // A sol without weather may still have photos; one with neither does not exist.
+  const noWeather =
+    detail.status === "error" &&
+    detail.error instanceof ApiError &&
+    detail.error.code === "sol_not_found";
+  const [photos] = useAsync(
+    (signal) =>
+      noWeather
+        ? api.photos(rover, { sol, per_page: 1 }, signal).then((d) => d.total)
+        : Promise.resolve(null),
+    [rover, sol, noWeather],
+  );
+  const checking =
+    detail.status === "loading" ||
+    (noWeather &&
+      (photos.status === "loading" || (photos.status === "ok" && photos.data === null)));
+  // Only a sol that has neither weather nor photos is reported as missing.
+  const exists = !(noWeather && photos.status === "ok" && photos.data === 0);
+  useHead(checking ? undefined : { rover, rover_name: name, photos: exists ? 1 : 0 });
+
   const head = (d: WeatherSolDetail | null) => (
-    <Head rover={rover} name={name} sol={sol} detail={d} lat={lat} />
+    <Head rover={rover} name={name} sol={sol} detail={d} lat={lat} lead={lead} />
   );
 
   let body;
@@ -232,7 +263,15 @@ function Report({ rover, name, sol }: { rover: string; name: string; sol: number
       );
   } else {
     body = (
-      <Loaded rover={rover} name={name} sol={sol} detail={detail.data} lat={lat} credit={credit} />
+      <Loaded
+        rover={rover}
+        name={name}
+        sol={sol}
+        detail={detail.data}
+        lat={lat}
+        credit={credit}
+        lead={lead}
+      />
     );
   }
 
@@ -338,7 +377,9 @@ function Head({
   detail,
   lat,
   dose,
+  lead,
 }: {
+  lead: string[] | null;
   rover: string;
   name: string;
   sol: number;
@@ -354,7 +395,9 @@ function Head({
   return (
     <section class="card sr-head" aria-labelledby="srH">
       <div class="sr-top">
-        <h1 id="srH">{detail ? `${name} · sol ${sol}` : `Sol ${sol} report`}</h1>
+        <h1 id="srH">
+          {detail ? `${name} · sol ${sol}` : (serverPage()?.h1 ?? `Sol ${sol} report`)}
+        </h1>
         <div class="sr-nav" role="group" aria-label="Neighbouring sols">
           {sol > 0 ? (
             <Link class="btn" href={reportPath(rover, sol - 1)}>
@@ -372,6 +415,7 @@ function Head({
           )}
         </div>
       </div>
+      <PageLead lead={lead} />
       {detail && (
         <>
           <SolSummary detail={detail} dose={dose} />
@@ -534,7 +578,9 @@ function Loaded({
   detail,
   lat,
   credit,
+  lead,
 }: {
+  lead: string[] | null;
   rover: string;
   name: string;
   sol: number;
@@ -576,7 +622,7 @@ function Loaded({
 
   return (
     <>
-      <Head rover={rover} name={name} sol={sol} detail={detail} lat={lat} dose={dose} />
+      <Head rover={rover} name={name} sol={sol} detail={detail} lat={lat} dose={dose} lead={lead} />
       {isPartial(detail) && (
         <div class="alert alert-warn" role="note" style={{ marginTop: "16px" }}>
           <div>

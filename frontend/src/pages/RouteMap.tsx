@@ -12,7 +12,7 @@ import { SampleBadges, TubeLink } from "../components/SampleParts";
 import { EmptyState, ErrorAlert, PageSkeleton } from "../components/States";
 import { loadedCredits, planBasemap } from "../lib/basemap";
 import { fmt } from "../lib/format";
-import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import {
   boundsOf,
   centerOn,
@@ -62,6 +62,8 @@ import { Link, navigate, qs, useLocation, useQuery, useRestoreScroll } from "../
 import { ApiHint } from "../components/ApiHint";
 import { useBasemap } from "../lib/useBasemap";
 import { useMapWheel } from "../lib/useMapWheel";
+import { useRoverHead } from "../seo/useRoverHead";
+import { PageLead } from "../components/PageLead";
 
 const LIST_PAGE = 8;
 const ZOOM_LIMIT_TITLES = {
@@ -77,9 +79,16 @@ export function RouteMapPage({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
   const { search } = useLocation();
   const near = parseNearState(search);
-  useTitle(roverTitle(near.active ? "Photos near a point" : "Route map", roverId, rovers));
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  const head = useRoverHead(roverId, rovers);
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   const rover = rovers.data.find((r) => r.id === roverId);
   if (!rover) {
     return (
@@ -146,6 +155,8 @@ export function RouteMapPage({ roverId }: { roverId: string }) {
               : "Where the rover has stopped, sol by sol. Select a stop to see its details and open that sol’s photos."}
           </p>
           <MapLoader rover={rover} near={near.active ? near : null} />
+          {/* Below the map: the canvas has to stay on the first screen. */}
+          {!near.active && <PageLead lead={head.lead} />}
         </>
       )}
     </>

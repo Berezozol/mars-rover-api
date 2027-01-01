@@ -5,7 +5,7 @@ route (API, health, docs, ``/developers``) keeps priority and keeps its own 405s
 that matches no route gets, in this order:
 
 - ``/assets/<file>`` -> the build file (immutable cache) or the usual 404;
-- a top-level file of ``dist`` (``favicon.svg``, ``robots.txt``) -> the file (1 hour);
+- a top-level file of ``dist`` (``favicon.svg``, ``og.jpg``) -> the file (1 hour);
 - GET/HEAD of any other path outside the reserved prefixes -> ``index.html`` (no-cache), 200 if
   the path matches a route of the build's ``routes.json`` (or the build has none), else 404;
 - anything else (reserved prefixes such as unknown ``/api/...``, other methods, websockets)
@@ -13,24 +13,44 @@ that matches no route gets, in this order:
 
 Other methods on interface paths therefore get that JSON 404 (not 405). The middleware stack
 is unchanged: caching/rate limiting only touch API prefixes, GZip compresses text types.
+
+With a ``seo.json`` in the build, ``index.html`` gets the page's head and lead text
+(``app.api.page_head``); any failure leaves the plain file.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
 import mimetypes
 import os
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
 import anyio
 from fastapi import FastAPI
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, State
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api.page_head import (
+    NOT_FOUND_HEAD,
+    SEO_NAME,
+    PageHead,
+    load_seo,
+    match_page,
+    needs_facts,
+    parse_sol,
+    query_sol,
+    render_page,
+    resolve_head,
+    warn_no_markers,
+    warn_no_seo,
+)
+from app.services.site_pages import PageFacts, cached_page_facts, get_page_facts
 from app.services.v2 import ROVER_SLUGS
 
 logger = logging.getLogger(__name__)
@@ -52,6 +72,9 @@ RESERVED_PREFIXES: tuple[str, ...] = (
     "/openapi.json",
     "/developers",
     "/llms.txt",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/sitemaps",
 )
 
 # Do not depend on the OS registry (Windows may map .js to text/plain).
@@ -69,6 +92,11 @@ _CONTENT_TYPES = {
 
 _METHODS = frozenset({"GET", "HEAD"})
 _MAX_PARAM_LENGTH = 64
+# Data of a page, waiting for a connection included; then the plain index.html is sent.
+PAGE_DATA_BUDGET_SECONDS = 0.3
+# Page lookups alive at once (each holds at most one pool connection), abandoned ones included.
+PAGE_DATA_LOOKUPS = 4
+_DATA_LOG_SECONDS = 60.0
 
 # routes.json is a build artifact: a huge file must not eat memory or CPU at load time, so
 # anything over these limits counts as a broken file. The limits bound loading only, not regex
@@ -299,15 +327,19 @@ def _parse_table(data: object) -> RouteTable:
     return RouteTable(templates, params)
 
 
-_RoutesKey = tuple[str, int | None]
+_RoutesKey = tuple[str, int | None, int | None]
+
+
+def _mtime(real: str, name: str) -> int | None:
+    try:
+        return os.stat(os.path.join(real, name)).st_mtime_ns
+    except OSError:
+        return None
 
 
 def _routes_key(real: str) -> _RoutesKey:
-    """Cache key of a build: its real path and the mtime of ``routes.json`` (None if absent)."""
-    try:
-        return real, os.stat(os.path.join(real, ROUTES_NAME)).st_mtime_ns
-    except OSError:
-        return real, None
+    """Cache key of a build: its real path and the mtimes of ``routes.json`` and ``seo.json``."""
+    return real, _mtime(real, ROUTES_NAME), _mtime(real, SEO_NAME)
 
 
 def load_route_table(dist_dir: Path) -> tuple[RouteTable | None, bool, Exception | None]:
@@ -342,21 +374,38 @@ def _request_path(scope: Scope) -> str:
     return str(scope["path"])
 
 
+@dataclass(frozen=True)
+class _Build:
+    key: _RoutesKey
+    table: RouteTable | None
+    seo: dict[str, object] | None
+    # False: seo.json could not be read this time; ``seo`` says nothing about the build.
+    seo_readable: bool = True
+
+
 class FrontendFallback:
     """ASGI app used as the router's ``default`` (see the module docstring).
 
     The build directory may be a symlink that is switched to a new build: its real path is
-    looked up per request (one cheap syscall), and the route table is reloaded when it changes.
-    ``index.html`` and files are read per request as before.
+    looked up per request (one cheap syscall), and the route table and page texts are reloaded
+    when it changes. ``index.html`` and files are read per request as before.
+
+    ``state`` is the application state: ``session_factory``, ``site_base_url`` and
+    ``site_rover_cache``.
     """
 
-    def __init__(self, dist_dir: Path, fallback: ASGIApp) -> None:
+    def __init__(self, dist_dir: Path, fallback: ASGIApp, state: State) -> None:
         self._dist_link = dist_dir
         self._fallback = fallback
-        self._loaded: tuple[_RoutesKey, RouteTable | None] | None = None
+        self._state = state
+        self._loaded: _Build | None = None
         self._index_cache: tuple[tuple[str, int, int], bytes, str] | None = None
         self._gone_warned: set[str] = set()
         self._warned_keys: set[_RoutesKey] = set()
+        self._plain_warned: set[_RoutesKey] = set()
+        self._data_logged = float("-inf")
+        # Lookups not finished yet, the ones no page waits for included.
+        self._lookups: set[asyncio.Task[PageFacts]] = set()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         response = await self._respond(scope) if scope["type"] == "http" else None
@@ -369,31 +418,41 @@ class FrontendFallback:
         real = os.path.realpath(self._dist_link)
         return real, _routes_key(real)
 
-    async def _build(self) -> tuple[Path, RouteTable | None]:
-        # One realpath and one stat per request: cheap, follow a switched symlink and an
-        # in-place rebuild; routes.json is read only when the key changes.
+    async def _build(self) -> tuple[Path, _Build]:
+        # One realpath and two stats per request: cheap, follow a switched symlink and an
+        # in-place rebuild; the files are read only when the key changes.
         real, key = self._locate()
         loaded = self._loaded
-        if loaded is None or loaded[0] != key:
-            table, cacheable, error = await anyio.to_thread.run_sync(load_route_table, Path(real))
-            if error is not None and key not in self._warned_keys:
-                self._warned_keys.add(key)
+        if loaded is not None and loaded.key == key:
+            return Path(real), loaded
+        table, table_ok, table_error = await anyio.to_thread.run_sync(load_route_table, Path(real))
+        seo, seo_ok, seo_error = await anyio.to_thread.run_sync(load_seo, Path(real))
+        if key not in self._warned_keys:
+            self._warned_keys.add(key)
+            if table_error is not None:
                 logger.warning(
                     "No usable %s in %s (%s): every interface path gets 200",
                     ROUTES_NAME,
                     real,
-                    error,
+                    table_error,
                 )
-            loaded = (key, table)
-            # A transient read error is not cached: retried on the next request.
-            self._loaded = loaded if cacheable else None
-        return Path(real), loaded[1]
+            if seo_error is not None:
+                warn_no_seo(real, seo_error)
+        loaded = _Build(key, table, seo, seo_ok)
+        # A transient read error is not cached: retried on the next request.
+        self._loaded = loaded if table_ok and seo_ok else None
+        return Path(real), loaded
+
+    async def seo(self) -> tuple[object, dict[str, object] | None, bool]:
+        """The current build's key, page texts and whether they could be read (sitemap)."""
+        _, build = await self._build()
+        return build.key, build.seo, build.seo_readable
 
     async def _respond(self, scope: Scope) -> Response | None:
         path: str = scope["path"]
         if scope["method"] not in _METHODS or is_reserved(path):
             return None
-        dist, table = await self._build()
+        dist, build = await self._build()
         if path.startswith(ASSETS_PREFIX):
             relative = path[len(ASSETS_PREFIX) :]
             return await _serve(scope, dist, relative, ASSETS_CACHE_CONTROL, "assets")
@@ -403,7 +462,8 @@ class FrontendFallback:
             response = await _serve(scope, dist, top_level, STATIC_CACHE_CONTROL)
             if response is not None:
                 return response
-        known = table is None or table.matches(_request_path(scope))
+        request_path = _request_path(scope)
+        known = build.table is None or build.table.matches(request_path)
         index = await self._index(dist)
         if index is None:
             if str(dist) not in self._gone_warned:
@@ -411,9 +471,121 @@ class FrontendFallback:
                 logger.warning("Web interface index.html is gone from %s", dist)
             return None
         body, etag = index
+        page = await self._page(scope, build, request_path, known, body)
         return _build_response(
-            scope, dist / INDEX_NAME, body, INDEX_CACHE_CONTROL, 200 if known else 404, etag
+            scope,
+            dist / INDEX_NAME,
+            body if page is None else page,
+            INDEX_CACHE_CONTROL,
+            200 if known else 404,
+            etag if page is None else None,
         )
+
+    async def _page(
+        self, scope: Scope, build: _Build, path: str, known: bool, template: bytes
+    ) -> bytes | None:
+        """``index.html`` filled in for the request, or None to send it as it is."""
+        if build.seo is None:
+            return None
+        base: str | None = self._state.site_base_url
+        head, rover = NOT_FOUND_HEAD, None
+        if known:
+            found = await self._head(scope, build.seo, path, base)
+            if found is None:
+                return None
+            head, rover = found
+        page = render_page(template, head, base, rover)
+        if page is None and build.key not in self._plain_warned:
+            self._plain_warned.add(build.key)
+            warn_no_markers()
+        return page
+
+    async def _head(
+        self, scope: Scope, seo: dict[str, object], path: str, base: str | None
+    ) -> tuple[PageHead, tuple[str, str] | None] | None:
+        matched = match_page(seo, path)
+        if matched is None:
+            return None
+        key, params = matched
+        query = scope.get("query_string", b"").decode("latin-1")
+        facts: dict[str, object] = {}
+        if needs_facts(seo, path):
+            # A sol is in the query of the rover's page or in the path (conditions).
+            raw_sol = query_sol(query) if key == "/rovers/{rover}" else params.get("sol")
+            photo = params.get("photo_id")
+            found = await self._facts(
+                params.get("rover"),
+                parse_sol(raw_sol) if raw_sol is not None else None,
+                int(photo) if photo else None,
+            )
+            if found is None:
+                return None
+            facts = found.as_mapping()
+        head = resolve_head(seo, path, query, facts, base)
+        slug, name = facts.get("rover"), facts.get("rover_name")
+        return head, (str(slug), str(name)) if slug and name else None
+
+    async def _facts(
+        self, rover: str | None, sol: int | None, photo_id: int | None
+    ) -> PageFacts | None:
+        """Page data within the time budget; if the database cannot give it in time, what the
+        last rover list tells (pages without a sol or a photo) or None."""
+        found = await self._lookup(rover, sol, photo_id)
+        if found is None and sol is None and photo_id is None:
+            return cached_page_facts(self._state.site_rover_cache, rover)
+        return found
+
+    async def _lookup(
+        self, rover: str | None, sol: int | None, photo_id: int | None
+    ) -> PageFacts | None:
+        if len(self._lookups) >= PAGE_DATA_LOOKUPS:
+            self._log_data_failure("busy")
+            return None
+        task = asyncio.create_task(self._load(rover, sol, photo_id))
+        self._lookups.add(task)
+        task.add_done_callback(self._finished)
+        # Not awaited after a timeout: closing a hung connection must not delay the page.
+        done, _ = await asyncio.wait({task}, timeout=PAGE_DATA_BUDGET_SECONDS)
+        if not done:
+            task.cancel()
+            self._log_data_failure("timeout")
+            return None
+        error = task.exception()
+        if error is not None:
+            self._log_data_failure(type(error).__name__)
+            return None
+        return task.result()
+
+    async def _load(self, rover: str | None, sol: int | None, photo_id: int | None) -> PageFacts:
+        session = self._state.session_factory()
+        try:
+            return await get_page_facts(
+                session,
+                self._state.site_rover_cache,
+                rover=rover,
+                sol=sol,
+                photo_id=photo_id,
+            )
+        finally:
+            # The task ends (and frees its place) only when the connection is given back.
+            closing = asyncio.ensure_future(session.close())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await closing
+                raise
+
+    def _finished(self, task: asyncio.Task[PageFacts]) -> None:
+        self._lookups.discard(task)
+        if not task.cancelled():
+            # Retrieved: nobody else reads the error of an abandoned lookup.
+            task.exception()
+
+    def _log_data_failure(self, reason: str) -> None:
+        now = time.monotonic()
+        if now - self._data_logged >= _DATA_LOG_SECONDS:
+            self._data_logged = now
+            logger.warning("No page data (%s): pages are served as they are", reason)
 
     async def _index(self, dist: Path) -> tuple[bytes, str] | None:
         """``index.html`` bytes and ETag; re-read only when (real dir, mtime, size) changes."""
@@ -442,6 +614,7 @@ def mount_frontend(app: FastAPI, dist_dir: Path) -> bool:
     if not has_frontend(dist_dir):
         logger.info("Web interface build not found in %s: / serves the developer page", dist_dir)
         return False
-    app.router.default = FrontendFallback(dist_dir, app.router.default)
+    app.state.frontend = FrontendFallback(dist_dir, app.router.default, app.state)
+    app.router.default = app.state.frontend
     logger.info("Serving the web interface from %s", dist_dir)
     return True

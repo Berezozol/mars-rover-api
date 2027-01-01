@@ -14,9 +14,11 @@ import {
   type SortDir,
   type SortKey,
 } from "../lib/flights";
-import { roverTitle, useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { Link, useQueryParam, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useRoverHead } from "../seo/useRoverHead";
+import { PageLead } from "../components/PageLead";
 
 interface Column {
   key: SortKey | "route";
@@ -48,9 +50,16 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
 
 export function Flights({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(roverTitle("Flights", roverId, rovers));
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  const head = useRoverHead(roverId, rovers);
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   const rover = rovers.data.find((r) => r.id === roverId);
   const back = (
     <Link class="btn btn-sm" href="/">
@@ -82,7 +91,7 @@ export function Flights({ roverId }: { roverId: string }) {
       </EmptyState>
     );
   }
-  return <FlightsView rover={rover} />;
+  return <FlightsView rover={rover} lead={head.lead} />;
 }
 
 const DEFAULT_SORT = "flight:asc";
@@ -96,7 +105,7 @@ function parseSort(raw: string): string | undefined {
     : undefined;
 }
 
-function FlightsView({ rover }: { rover: Rover }) {
+function FlightsView({ rover, lead }: { rover: Rover; lead: string[] | null }) {
   const [state, retry] = useAsync(() => api.flights(rover.id), [rover.id]);
   const [sort, setSort] = useQueryParam<string>("sort", parseSort, DEFAULT_SORT);
   const [key, dir] = sort.split(":") as [SortKey, SortDir];
@@ -140,6 +149,7 @@ function FlightsView({ rover }: { rover: Rover }) {
         </span>
         {rover.data_source === "archive" && <span class="badge no-dot">Imported</span>}
       </div>
+      <PageLead lead={lead} />
       {first && last ? (
         <p class="muted" style={{ maxWidth: "70ch" }}>
           The Mars helicopter flew {items!.length} times between sol {first.sol} and sol {last.sol}{" "}

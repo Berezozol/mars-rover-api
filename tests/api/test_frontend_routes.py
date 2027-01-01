@@ -461,7 +461,7 @@ async def test_ac7_build_without_usable_routes_json_logs_one_warning(
         finally:
             await dispose(application)
 
-    warnings = log.warnings()
+    warnings = log.routes_warnings()
     assert len(warnings) == 1, [r.getMessage() for r in warnings]
     assert "routes.json" in warnings[0].getMessage()
 
@@ -478,7 +478,7 @@ async def test_ac7_build_with_a_valid_routes_json_logs_no_warning(
         finally:
             await dispose(application)
 
-    assert log.warnings() == []
+    assert log.routes_warnings() == []
 
 
 # --- limits of parameter values -------------------------------------------------------------

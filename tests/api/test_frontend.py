@@ -56,7 +56,7 @@ def dist(tmp_path: Path) -> Path:
     (root / "assets" / "app-abc123.js").write_bytes(JS_BODY.encode())
     (root / "assets" / "app-abc123.css").write_bytes(CSS_BODY.encode())
     # Next to the dist, i.e. reachable by `..` only.
-    (root / "robots.txt").write_text("User-agent: *", encoding="utf-8")
+    (root / "favicon.svg").write_text("<svg/>", encoding="utf-8")
     (tmp_path / "secret.txt").write_text(SECRET_MARKER, encoding="utf-8")
     return root
 
@@ -271,10 +271,10 @@ async def test_missing_asset_is_json_404_in_v2_format(ui: httpx.AsyncClient) -> 
 
 
 async def test_top_level_dist_file_is_served_with_one_hour_cache(ui: httpx.AsyncClient) -> None:
-    response = await ui.get("/robots.txt")
+    response = await ui.get("/favicon.svg")
 
     assert response.status_code == 200
-    assert response.text == "User-agent: *"
+    assert response.text == "<svg/>"
     assert response.headers.get("cache-control") == "public, max-age=3600"
 
 

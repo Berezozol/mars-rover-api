@@ -12,7 +12,7 @@
       "name": "api-e2e",
       "runtimeExecutable": "uv",
       "runtimeArgs": ["run", "uvicorn", "app.main:app", "--port", "8010"],
-      "env": { "SYNC_ENABLED": "false", "RATE_LIMIT_ENABLED": "false" },
+      "env": { "SYNC_ENABLED": "false", "RATE_LIMIT_ENABLED": "false", "SITE_BASE_URL": "https://solindex.net" },
       "port": 8010
     },
     {

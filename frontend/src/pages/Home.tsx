@@ -6,8 +6,10 @@ import { RoverPhoto } from "../components/RoverPhoto";
 import { PhotoTile } from "../components/PhotoTile";
 import { fmt, statusLabel, visibleRovers } from "../lib/format";
 import { ROVER_PHOTOS } from "../lib/roverMedia";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { Link, navigate, qs } from "../router";
+import { useHead } from "../seo/head";
+import { PageLead } from "../components/PageLead";
 
 /** Only the Ingenuity helicopter has a flight log. */
 const hasFlightLog = (rover: Rover): boolean => rover.id === "ingenuity";
@@ -161,6 +163,25 @@ function QuickJump({ rovers }: { rovers: Rover[] }) {
   );
 }
 
+/** Holds the room of the quick form while the rovers load, so that nothing below jumps. */
+function QuickJumpSpace() {
+  return (
+    <div class="card quick quick-wait" aria-hidden="true">
+      <div class="field">
+        <span class="label">Rover</span>
+        <select disabled />
+      </div>
+      <div class="field">
+        <span class="label">Sol</span>
+        <input type="number" disabled />
+      </div>
+      <span class="btn btn-primary">Open sol</span>
+      <span class="btn">Latest photos</span>
+      <span class="hint">Sol = a Martian day counted from landing (sol 0).</span>
+    </div>
+  );
+}
+
 function LatestStrip({ rover }: { rover: Rover }) {
   const [state, reload] = useAsync(
     (signal) => api.latest(rover.id, { sample_type: "full", per_page: 6 }, signal),
@@ -207,8 +228,12 @@ function LatestStrip({ rover }: { rover: Rover }) {
 }
 
 export function Home() {
-  useTitle("Sol Index — Mars rover raw images");
   const [state, reload] = useRovers();
+  const head = useHead(
+    state.status === "ok"
+      ? { photos_total: state.data.reduce((n, r) => n + r.total_photos, 0) }
+      : undefined,
+  );
   const rovers = state.status === "ok" ? visibleRovers(state.data) : [];
   const hidden = state.status === "ok" ? state.data.length - rovers.length : 0;
   const featured = rovers.find((r) => r.id === "perseverance") ?? rovers[0];
@@ -216,11 +241,9 @@ export function Home() {
   return (
     <>
       <section class="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Every raw image from the Mars rovers, sol by sol.</h1>
-        <p>
-          Browse unprocessed frames from the Mars rovers by Martian day, Earth date and camera. An
-          open, community-run replacement for the archived Mars Rover Photos API.
-        </p>
+        <h1 id="hero-title">{head.h1}</h1>
+        <PageLead lead={head.lead} class="" />
+        {state.status === "loading" && <QuickJumpSpace />}
         {rovers.length > 0 && <QuickJump rovers={rovers} />}
       </section>
 

@@ -127,7 +127,7 @@ async def _run(
                     await client.get(p)
         finally:
             await dispose(application)
-    return statuses, [r.getMessage() for r in log.warnings()]
+    return statuses, [r.getMessage() for r in log.routes_warnings()]
 
 
 @pytest.mark.parametrize(("build", "limit_name"), LIMITS)

@@ -4,6 +4,9 @@ import { App } from "../src/App";
 import { apiError, detail, mockApi, page, perseverance, photo } from "./helpers";
 import { dimensionOf, listContext, neighborsFromInSol, positionText } from "../src/pages/Photo";
 
+// While loading the page already has its `h1` ("Photo {id}"): wait for the final one.
+const TITLE = photo(1).title!;
+
 describe("Photo card", () => {
   it("shows metadata, credit, source link and the image via the image endpoint", async () => {
     mockApi({
@@ -13,7 +16,7 @@ describe("Photo card", () => {
     });
     window.history.replaceState(null, "", "/photos/81234");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: TITLE })).toBeTruthy();
     expect(screen.getAllByText("NASA/JPL-Caltech/LANL/CNES/IRAP").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("SRC_81234")).toBeTruthy();
     const src = screen.getByRole("link", { name: /View on the mission/ });
@@ -53,7 +56,7 @@ describe("Photo card", () => {
     });
     window.history.replaceState(null, "", "/photos/5");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect((screen.getByLabelText("Small") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("Full") as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText(/published in one size only/)).toBeTruthy();
@@ -204,7 +207,7 @@ describe("Photo card", () => {
     second.unmount();
     window.history.replaceState(null, "", "/photos/4");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect(screen.queryByText("Local time")).toBeNull();
   });
 });
@@ -252,6 +255,8 @@ describe("Photo card errors", () => {
 });
 
 describe("Spirit/Opportunity full frames (converted on demand)", () => {
+  // MER frames have no title: the heading is the camera and the sol.
+  const MER_TITLE = "SuperCam Remote Micro Imager, sol 2031";
   const mer = (over = {}) =>
     detail(77, {
       rover: "spirit",
@@ -302,7 +307,7 @@ describe("Spirit/Opportunity full frames (converted on demand)", () => {
     const urls = stubObjectUrls();
     window.history.replaceState(null, "", "/photos/77");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: MER_TITLE });
     expect((screen.getByLabelText("Small") as HTMLInputElement).checked).toBe(true); // preview first
     expect(screen.getByRole("link", { name: /Original data file/ })).toBeTruthy();
 
@@ -333,7 +338,7 @@ describe("Spirit/Opportunity full frames (converted on demand)", () => {
     const urls = stubObjectUrls();
     window.history.replaceState(null, "", "/photos/77");
     const { unmount } = render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: MER_TITLE });
     fireEvent.click(screen.getByLabelText("Full"));
     await waitFor(() =>
       expect(screen.getByAltText(/Spirit/).getAttribute("src")).toBe("blob:full"),
@@ -350,7 +355,7 @@ describe("Spirit/Opportunity full frames (converted on demand)", () => {
     });
     window.history.replaceState(null, "", "/photos/77");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: MER_TITLE });
     fireEvent.click(screen.getByLabelText("Full"));
     expect(await screen.findByText("Converting the image took too long")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -368,7 +373,7 @@ describe("Photo card safety", () => {
     mockApi(routes(detail(3, { source: { id: "X", link: "javascript:alert(1)" } })));
     window.history.replaceState(null, "", "/photos/3");
     render(<App />);
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("heading", { level: 1, name: TITLE });
     expect(screen.queryByRole("link", { name: /raw-image page|Original data/ })).toBeNull();
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   });
@@ -377,6 +382,6 @@ describe("Photo card safety", () => {
     mockApi(routes(detail(3)));
     window.history.replaceState(null, "", "/photos/3?from=%2Frovers%2F%25E0");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: TITLE })).toBeTruthy();
   });
 });

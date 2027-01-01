@@ -3,12 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <!--seo:head-->
+    <title>Sol Index — Mars rover raw images</title>
     <meta
       name="description"
       content="Unofficial browser for raw images from the Mars rovers, sol by sol."
     />
-    <meta name="color-scheme" content="light dark" />
-    <title>Sol Index — Mars rover raw images</title>
+    <!--/seo:head-->
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!-- Feed discovery: relative hrefs are resolved against the page address by readers. -->
     <link
@@ -47,7 +49,7 @@
         <a href="/developers">the developer page</a>.
       </p>
     </noscript>
-    <div id="app"></div>
+    <div id="app"><!--seo:body--></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

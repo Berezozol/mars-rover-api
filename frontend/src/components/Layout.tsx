@@ -170,7 +170,10 @@ export function Layout({ route, pathname, children }: Props) {
     const main = mainRef.current;
     if (!main) return;
     const focusHeading = (): boolean => {
-      const h1 = main.querySelector<HTMLElement>("h1");
+      // The heading of a loading placeholder goes away with it, so focus waits for the page's own.
+      const h1 = [...main.querySelectorAll<HTMLElement>("h1")].find(
+        (el) => !el.closest("[data-skeleton]"),
+      );
       if (!h1) return false;
       h1.setAttribute("tabindex", "-1");
       h1.focus({ preventScroll: true });

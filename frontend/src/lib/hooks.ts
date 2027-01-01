@@ -39,24 +39,6 @@ export function useAsync<T>(
   return [state, reload];
 }
 
-export function useTitle(title: string): void {
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
-}
-
-/**
- * Tab title of a rover page: `<prefix> — <Rover name> — Sol Index`. While the list loads the id
- * stands in; a rover missing from the loaded list gives "Rover not found — Sol Index".
- */
-export function roverTitle(prefix: string, roverId: string, rovers: Async<Rover[]>): string {
-  if (rovers.status === "ok") {
-    const r = rovers.data.find((x) => x.id === roverId);
-    return r ? `${prefix} — ${r.name} — Sol Index` : "Rover not found — Sol Index";
-  }
-  return `${prefix} — ${roverId} — Sol Index`;
-}
-
 /** All rovers (cached). */
 export function useRovers(): [Async<Rover[]>, () => void] {
   return useAsync(() => api.rovers(), []);

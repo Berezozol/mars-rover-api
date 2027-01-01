@@ -123,6 +123,10 @@ services:
       # peer address in the app log, set FORWARDED_ALLOW_IPS in .env to exactly that address
       # (deploy/README.md, "Checks after a rollout").
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.28.0.1}
+      # Canonical address of the web interface: canonical links, og:url, the Sitemap line of
+      # robots.txt and the sitemaps are built from it (not from PUBLIC_BASE_URL, the API host).
+      # Here, not in .env, so that an existing server gets it from update.sh; .env may override.
+      SITE_BASE_URL: ${SITE_BASE_URL:-https://solindex.net}
       # The single scheduler of the deployment. With more than one app replica set it to
       # "true" on ONE of them only (the advisory lock is a second line of defence, not a plan).
       # One-off containers (docker compose run --rm app python -m app.cli ...) do not start

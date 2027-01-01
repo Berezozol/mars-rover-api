@@ -17,9 +17,11 @@ import { PhotoTile } from "../components/PhotoTile";
 import { ErrorAlert, PageSkeleton } from "../components/States";
 import { dateTimeUtc, hoursBetween, safeHref, timeOf } from "../lib/format";
 import { feedPath, hasFeed } from "../lib/feed";
-import { useAsync, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useRovers } from "../lib/hooks";
 import { Link, navigate, qs, safeDecode, useQuery } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useHead, type Facts } from "../seo/head";
+import { PageLead } from "../components/PageLead";
 
 const SIZES: { value: ImageSize; label: string }[] = [
   { value: "small", label: "Small" },
@@ -211,38 +213,64 @@ export function PhotoPage({ id }: { id: string }) {
     },
     [id, from],
   );
-  useTitle(
+  const head = useHead(
     state.status === "ok"
-      ? `Photo ${state.data.photo.id} — ${state.data.photo.camera.code} — Sol Index`
-      : "Photo — Sol Index",
+      ? photoFacts(state.data.photo)
+      : state.status === "error" && state.error instanceof ApiError && state.error.status === 404
+        ? null
+        : undefined,
   );
-  if (state.status === "loading") return <PageSkeleton label="Loading photo…" />;
+  // Until the photo is known (or when it cannot be) its title is not.
+  const heading = head.h1 ?? `Photo ${id}`;
+  if (state.status === "loading") {
+    return <PageSkeleton label="Loading photo…" head={{ h1: heading, lead: head.lead }} />;
+  }
   if (state.status === "error") {
     return (
-      <ErrorAlert
-        error={state.error}
-        onRetry={retry}
-        actions={
-          <Link class="btn btn-sm" href="/">
-            Back to rovers
-          </Link>
-        }
-      />
+      <>
+        <PageLead h1={heading} lead={head.lead} />
+        <ErrorAlert
+          error={state.error}
+          onRetry={retry}
+          actions={
+            <Link class="btn btn-sm" href="/">
+              Back to rovers
+            </Link>
+          }
+        />
+      </>
     );
   }
-  return <PhotoView photo={state.data.photo} ctx={state.data.ctx} rawFrom={from} />;
+  return (
+    <PhotoView photo={state.data.photo} ctx={state.data.ctx} rawFrom={from} lead={head.lead} />
+  );
 }
+
+const roverNameOf = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
+
+const photoFacts = (photo: PhotoDetail): Facts => ({
+  rover: photo.rover,
+  rover_name: roverNameOf(photo.rover),
+  photo_id: photo.id,
+  photo_title: photo.title,
+  camera_name: photo.camera.name,
+  sol: photo.sol,
+  earth_date: photo.earth_date,
+  credit: photo.credit,
+});
 
 function PhotoView({
   photo,
   ctx,
   rawFrom,
+  lead,
 }: {
   photo: PhotoDetail;
   ctx: ListContext;
   rawFrom: string | null;
+  lead: string[] | null;
 }) {
-  const roverName = photo.rover.charAt(0).toUpperCase() + photo.rover.slice(1);
+  const roverName = roverNameOf(photo.rover);
   // The sol crumb returns to the page of the list the visitor came from (same rover and sol).
   const fromList = parseFrom(ctx.from);
   const solHref =
@@ -355,7 +383,7 @@ function PhotoView({
           <SameCamera photo={photo} from={sameFrom} />
         </div>
 
-        <Meta photo={photo} roverName={roverName} solHref={solHref} />
+        <Meta lead={lead} photo={photo} roverName={roverName} solHref={solHref} />
       </div>
     </>
   );
@@ -614,10 +642,12 @@ function SameCamera({ photo, from }: { photo: PhotoDetail; from: string }) {
 }
 
 function Meta({
+  lead,
   photo,
   roverName: rn,
   solHref,
 }: {
+  lead: string[] | null;
   photo: PhotoDetail;
   roverName: string;
   solHref: string;
@@ -631,6 +661,7 @@ function Meta({
     <aside class="card panel meta" aria-labelledby="ph-title">
       <section>
         <h1 id="ph-title">{photo.title ?? `${photo.camera.name}, sol ${photo.sol}`}</h1>
+        <PageLead lead={lead} class="small muted" />
         <div class="row" style={{ gap: "8px", marginBottom: "var(--s3)" }}>
           <span class="badge no-dot">{photo.sample_type}</span>
           <span class="badge no-dot mono">#{photo.id}</span>

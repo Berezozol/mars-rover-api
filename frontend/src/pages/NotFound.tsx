@@ -1,9 +1,10 @@
 import { EmptyState } from "../components/States";
-import { useTitle } from "../lib/hooks";
 import { Link } from "../router";
+import { useEffect } from "preact/hooks";
+import { applyHead, NOT_FOUND } from "../seo/head";
 
 export function NotFound() {
-  useTitle("Page not found — Sol Index");
+  useEffect(() => applyHead(NOT_FOUND), []);
   return (
     <EmptyState
       level={1}

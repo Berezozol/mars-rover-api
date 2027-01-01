@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
 import { DataNote, DelayedNote, Honeypot, KeyError, MailStatus } from "../components/KeyParts";
-import { PowCancelled, sendWithPow, useTitle, usePow } from "../lib/hooks";
+import { PowCancelled, sendWithPow, usePow } from "../lib/hooks";
 import { Link } from "../router";
+import { useHead } from "../seo/head";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const EMAIL_HELP = "Enter a valid address: one “@”, no spaces, a domain with a dot.";
@@ -17,7 +18,7 @@ type Phase =
 
 /** `/keys`: ask for a one-time link by email. The answer is the same for every address. */
 export function Keys() {
-  useTitle("Get an API key — Sol Index");
+  useHead({});
   const [email, setEmail] = useState("");
   const [trap, setTrap] = useState("");
   const [phase, setPhase] = useState<Phase>({ name: "form" });

@@ -304,20 +304,20 @@ test.describe("map-polish AC-11 the tab title of a rover page", () => {
   test.beforeEach(async ({ page }) => mockApi(page));
 
   for (const path of ["/rovers/nosuch", "/rovers/nosuch/map", "/rovers/nosuch/timeline"]) {
-    test(`map-polish AC-11 ${path}: 'Rover not found — Sol Index'`, async ({ page }) => {
+    test(`map-polish AC-11 ${path}: 'Page not found — Sol Index'`, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1, name: "Rover not found" })).toBeVisible();
-      await expect(page).toHaveTitle("Rover not found — Sol Index");
+      await expect(page).toHaveTitle("Page not found — Sol Index");
     });
   }
 
   test("map-polish AC-11 known rovers show their display name", async ({ page }) => {
     await page.goto("/rovers/perseverance/map");
     await expect(page.locator(CANVAS)).toBeVisible();
-    await expect(page).toHaveTitle("Route map — Perseverance — Sol Index");
+    await expect(page).toHaveTitle("Perseverance route map on Mars — Sol Index");
     await page.goto("/rovers/curiosity?sol=344");
     await expect(page.locator(".photo-grid img").first()).toBeVisible();
-    await expect(page).toHaveTitle("Photos — Curiosity — Sol Index");
+    await expect(page).toHaveTitle("Curiosity photos, sol 344 (2026-11-06) — Sol Index");
   });
 });
 

@@ -5,6 +5,7 @@ import preact from "@preact/preset-vite";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { umamiTag } from "./src/analyticsTag";
 import { routesJson } from "./src/routeTable";
+import { seoJson } from "./src/seo/seoJson";
 
 // Dev server proxies the API and the server-rendered pages to the backend: the local one by
 // default, or another (e.g. the public deployment) via SOL_INDEX_BACKEND.
@@ -14,6 +15,14 @@ const routesFile = (): Plugin => ({
   name: "sol-index-routes-json",
   generateBundle() {
     this.emitFile({ type: "asset", fileName: "routes.json", source: routesJson() });
+  },
+});
+
+// Emits dist/seo.json, the page texts the server puts into the HTML.
+const seoFile = (): Plugin => ({
+  name: "sol-index-seo-json",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "seo.json", source: seoJson() });
   },
 });
 
@@ -79,6 +88,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     preact(),
     routesFile(),
+    seoFile(),
     devTiles(),
     umami(
       process.env.VITE_UMAMI_WEBSITE_ID ?? loadEnv(mode, __dirname, "VITE_").VITE_UMAMI_WEBSITE_ID,

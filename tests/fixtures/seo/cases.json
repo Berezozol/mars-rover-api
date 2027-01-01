@@ -1,0 +1,1349 @@
+{
+  "seo": {
+    "version": 1,
+    "pages": {
+      "/": {
+        "lang": "en",
+        "index": true,
+        "sitemap": true,
+        "filters": [],
+        "title": "Mars photos: raw images from the Mars rovers — Sol Index",
+        "h1": "Mars photos: every raw image from the rovers, sol by sol",
+        "description": "Browse more than {photos_total} million unprocessed photos from Mars. Free and unofficial.",
+        "lead": [
+          "Browse more than {photos_total} million unprocessed photos from Mars. Free and unofficial."
+        ],
+        "links": [
+          {
+            "href": "/rovers/curiosity",
+            "text": "Curiosity"
+          },
+          {
+            "href": "/rovers/perseverance",
+            "text": "Perseverance"
+          },
+          {
+            "href": "/rovers/opportunity",
+            "text": "Opportunity"
+          },
+          {
+            "href": "/rovers/spirit",
+            "text": "Spirit"
+          },
+          {
+            "href": "/rovers/ingenuity",
+            "text": "Ingenuity"
+          }
+        ]
+      },
+      "/rovers/{rover}": {
+        "lang": "en",
+        "index": true,
+        "sitemap": [
+          "curiosity",
+          "perseverance",
+          "opportunity",
+          "spirit",
+          "ingenuity"
+        ],
+        "filters": [
+          "earth_date",
+          "camera",
+          "sample_type",
+          "site",
+          "drive_from",
+          "drive_to",
+          "page",
+          "per_page"
+        ],
+        "title": "{rover_name} photos from Mars — Sol Index",
+        "h1": "{rover_name} photos",
+        "description": "{photos} raw photos taken by {rover_name} on Mars, up to sol {max_sol}. Landed on {landing_date}.",
+        "lead": [
+          "{photos} raw photos taken by {rover_name} on Mars, up to sol {max_sol}. Landed on {landing_date}."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      },
+      "/rovers/{rover}?sol": {
+        "lang": "en",
+        "index": true,
+        "sitemap": false,
+        "filters": [
+          "earth_date",
+          "camera",
+          "sample_type",
+          "site",
+          "drive_from",
+          "drive_to",
+          "page",
+          "per_page"
+        ],
+        "title": "{rover_name} photos, sol {sol} ({earth_date}) — Sol Index",
+        "h1": "{rover_name} photos, sol {sol}",
+        "description": "{photos} raw photos taken by {rover_name} on Martian day {sol}, {earth_date} on Earth.",
+        "lead": [
+          "{photos} raw photos taken by {rover_name} on Martian day {sol}, {earth_date} on Earth."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      },
+      "/photos/{photo_id}": {
+        "lang": "en",
+        "index": true,
+        "sitemap": false,
+        "filters": [],
+        "title": "{rover_name}, {camera_name}, sol {sol} — photo {photo_id} — Sol Index",
+        "h1": "{photo_title}",
+        "description": "Mars photo taken by {rover_name} with {camera_name} on sol {sol}, {earth_date}. Credit: {credit}.",
+        "lead": [
+          "Mars photo taken by {rover_name} with {camera_name} on sol {sol}, {earth_date}. Credit: {credit}."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/rovers/{rover}/map": {
+        "lang": "en",
+        "index": true,
+        "sitemap": [
+          "curiosity",
+          "perseverance",
+          "opportunity",
+          "spirit"
+        ],
+        "filters": [],
+        "title": "{rover_name} route map on Mars — Sol Index",
+        "h1": "{rover_name} route map",
+        "description": "The path {rover_name} has driven on Mars, with photos taken along the way.",
+        "lead": [
+          "The path {rover_name} has driven on Mars, with photos taken along the way."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ],
+        "rovers": [
+          "curiosity",
+          "perseverance",
+          "opportunity",
+          "spirit"
+        ]
+      },
+      "/rovers/{rover}/samples": {
+        "lang": "en",
+        "index": true,
+        "sitemap": [
+          "perseverance"
+        ],
+        "filters": [],
+        "title": "{rover_name} rock samples from Mars — Sol Index",
+        "h1": "{rover_name} rock samples",
+        "description": "Rock samples collected by {rover_name}: where and when each was taken, with photos.",
+        "lead": [
+          "Rock samples collected by {rover_name}: where and when each was taken, with photos."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ],
+        "rovers": [
+          "perseverance"
+        ]
+      },
+      "/rovers/{rover}/timeline": {
+        "lang": "en",
+        "index": true,
+        "sitemap": [
+          "curiosity",
+          "perseverance",
+          "opportunity",
+          "spirit",
+          "ingenuity"
+        ],
+        "filters": [],
+        "title": "{rover_name} timeline — Sol Index",
+        "h1": "{rover_name} timeline",
+        "description": "Photos of {rover_name} counted by sol.",
+        "lead": [
+          "Photos of {rover_name} counted by sol."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      },
+      "/rovers/{rover}/flights": {
+        "lang": "en",
+        "index": true,
+        "sitemap": [
+          "ingenuity"
+        ],
+        "filters": [],
+        "title": "{rover_name} flights on Mars — Sol Index",
+        "h1": "{rover_name} flights",
+        "description": "Flights of {rover_name} on Mars.",
+        "lead": [
+          "Flights of {rover_name} on Mars."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ],
+        "rovers": [
+          "ingenuity"
+        ]
+      },
+      "/rovers/{rover}/sols/{sol}/conditions": {
+        "lang": "en",
+        "index": true,
+        "sitemap": false,
+        "filters": [],
+        "title": "{rover_name} conditions on sol {sol} — Sol Index",
+        "h1": "Conditions on sol {sol}",
+        "description": "Conditions around {rover_name} on sol {sol}.",
+        "lead": [
+          "Conditions around {rover_name} on sol {sol}."
+        ],
+        "links": [
+          {
+            "href": "/rovers/{rover}/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/{rover}/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      },
+      "/mars": {
+        "lang": "en",
+        "index": true,
+        "sitemap": true,
+        "filters": [
+          "lat",
+          "lon",
+          "zoom"
+        ],
+        "title": "Map of Mars with rover landing sites — Sol Index",
+        "h1": "Whole Mars",
+        "description": "A map of the whole planet with the landing sites of the rovers.",
+        "lead": [
+          "A map of the whole planet with the landing sites of the rovers."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/data": {
+        "lang": "en",
+        "index": true,
+        "sitemap": true,
+        "filters": [],
+        "title": "Mars data sets — Sol Index",
+        "h1": "Data",
+        "description": "Data sets measured on Mars.",
+        "lead": [
+          "Data sets measured on Mars."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/data/{data_set}": {
+        "lang": "en",
+        "index": true,
+        "sitemap": false,
+        "filters": [
+          "rover",
+          "from_sol",
+          "to_sol"
+        ],
+        "title": "Mars weather by sol — Sol Index",
+        "h1": "Mars weather",
+        "description": "Daily temperature, pressure and humidity on Mars measured by Curiosity and Perseverance.",
+        "lead": [
+          "Daily temperature, pressure and humidity on Mars measured by Curiosity and Perseverance."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/search": {
+        "lang": "en",
+        "index": true,
+        "sitemap": true,
+        "filters": [
+          "rovers",
+          "cameras",
+          "earth_date",
+          "sol",
+          "page"
+        ],
+        "title": "Search Mars photos — Sol Index",
+        "h1": "Search",
+        "description": "Search the photos of all rovers.",
+        "lead": [
+          "Search the photos of all rovers."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/stats": {
+        "lang": "en",
+        "index": true,
+        "sitemap": true,
+        "filters": [
+          "rover",
+          "group_by"
+        ],
+        "title": "Mars photo statistics — Sol Index",
+        "h1": "Statistics",
+        "description": "Counts of the photos.",
+        "lead": [
+          "Counts of the photos."
+        ],
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/status": {
+        "lang": "en",
+        "index": false,
+        "sitemap": false,
+        "filters": [],
+        "title": "Status — Sol Index",
+        "h1": "Status",
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/keys": {
+        "lang": "en",
+        "index": false,
+        "sitemap": false,
+        "filters": [],
+        "title": "API keys — Sol Index",
+        "h1": "API keys",
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/keys/confirm": {
+        "lang": "en",
+        "index": false,
+        "sitemap": false,
+        "filters": [],
+        "title": "Confirm a key — Sol Index",
+        "h1": "Confirm a key",
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/keys/manage": {
+        "lang": "en",
+        "index": false,
+        "sitemap": false,
+        "filters": [],
+        "title": "Manage keys — Sol Index",
+        "h1": "Manage keys",
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      },
+      "/keys/delete": {
+        "lang": "en",
+        "index": false,
+        "sitemap": false,
+        "filters": [],
+        "title": "Delete an account — Sol Index",
+        "h1": "Delete an account",
+        "links": [
+          {
+            "href": "/",
+            "text": "Home"
+          },
+          {
+            "href": "/search",
+            "text": "Search"
+          },
+          {
+            "href": "/stats",
+            "text": "Statistics"
+          }
+        ]
+      }
+    }
+  },
+  "base": "https://solindex.net",
+  "cases": [
+    {
+      "name": "home-photos-total-rounded-down",
+      "path": "/",
+      "query": "",
+      "facts": {
+        "photos_total": 1728301
+      },
+      "expect": {
+        "title": "Mars photos: raw images from the Mars rovers — Sol Index",
+        "description": "Browse more than 1.7 million unprocessed photos from Mars. Free and unofficial.",
+        "canonical": "https://solindex.net/",
+        "robots": null,
+        "h1": "Mars photos: every raw image from the rovers, sol by sol",
+        "lead": [
+          "Browse more than 1.7 million unprocessed photos from Mars. Free and unofficial."
+        ]
+      }
+    },
+    {
+      "name": "home-photos-total-never-rounded-up",
+      "path": "/",
+      "query": "utm_source=x",
+      "facts": {
+        "photos_total": 1799999
+      },
+      "expect": {
+        "title": "Mars photos: raw images from the Mars rovers — Sol Index",
+        "description": "Browse more than 1.7 million unprocessed photos from Mars. Free and unofficial.",
+        "canonical": "https://solindex.net/",
+        "robots": null,
+        "h1": "Mars photos: every raw image from the rovers, sol by sol",
+        "lead": [
+          "Browse more than 1.7 million unprocessed photos from Mars. Free and unofficial."
+        ]
+      }
+    },
+    {
+      "name": "rover-grouped-count-iso-date",
+      "path": "/rovers/curiosity",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06.",
+        "canonical": "https://solindex.net/rovers/curiosity",
+        "robots": null,
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06."
+        ]
+      }
+    },
+    {
+      "name": "rover-mixed-case-path",
+      "path": "/rovers/Curiosity",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06.",
+        "canonical": "https://solindex.net/rovers/curiosity",
+        "robots": null,
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06."
+        ]
+      }
+    },
+    {
+      "name": "rover-trailing-slash",
+      "path": "/rovers/curiosity/",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06.",
+        "canonical": "https://solindex.net/rovers/curiosity",
+        "robots": null,
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06."
+        ]
+      }
+    },
+    {
+      "name": "rover-unknown-parameter-dropped",
+      "path": "/rovers/curiosity",
+      "query": "utm_source=x",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06.",
+        "canonical": "https://solindex.net/rovers/curiosity",
+        "robots": null,
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06."
+        ]
+      }
+    },
+    {
+      "name": "rover-empty-placeholder-drops-its-sentence",
+      "path": "/rovers/curiosity",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999.",
+        "canonical": "https://solindex.net/rovers/curiosity",
+        "robots": null,
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999."
+        ]
+      }
+    },
+    {
+      "name": "ingenuity-is-not-called-a-rover",
+      "path": "/rovers/ingenuity",
+      "query": "",
+      "facts": {
+        "rover": "ingenuity",
+        "rover_name": "Ingenuity",
+        "photos": 14553,
+        "max_sol": 999,
+        "landing_date": "2021-02-18"
+      },
+      "expect": {
+        "title": "Ingenuity photos from Mars — Sol Index",
+        "description": "14,553 raw photos taken by Ingenuity on Mars, up to sol 999. Landed on 2021-02-18.",
+        "canonical": "https://solindex.net/rovers/ingenuity",
+        "robots": null,
+        "h1": "Ingenuity photos",
+        "lead": [
+          "14,553 raw photos taken by Ingenuity on Mars, up to sol 999. Landed on 2021-02-18."
+        ]
+      }
+    },
+    {
+      "name": "sol-page",
+      "path": "/rovers/curiosity",
+      "query": "sol=100",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "photos": 1234
+      },
+      "expect": {
+        "title": "Curiosity photos, sol 100 (2012-11-16) — Sol Index",
+        "description": "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth.",
+        "canonical": "https://solindex.net/rovers/curiosity?sol=100",
+        "robots": null,
+        "h1": "Curiosity photos, sol 100",
+        "lead": [
+          "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth."
+        ]
+      }
+    },
+    {
+      "name": "sol-leading-zero",
+      "path": "/rovers/curiosity",
+      "query": "sol=0100",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "photos": 1234
+      },
+      "expect": {
+        "title": "Curiosity photos, sol 100 (2012-11-16) — Sol Index",
+        "description": "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth.",
+        "canonical": "https://solindex.net/rovers/curiosity?sol=100",
+        "robots": null,
+        "h1": "Curiosity photos, sol 100",
+        "lead": [
+          "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth."
+        ]
+      }
+    },
+    {
+      "name": "sol-with-from-and-utm",
+      "path": "/rovers/Curiosity/",
+      "query": "from=home&sol=100&utm_source=x",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "photos": 1234
+      },
+      "expect": {
+        "title": "Curiosity photos, sol 100 (2012-11-16) — Sol Index",
+        "description": "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth.",
+        "canonical": "https://solindex.net/rovers/curiosity?sol=100",
+        "robots": null,
+        "h1": "Curiosity photos, sol 100",
+        "lead": [
+          "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth."
+        ]
+      }
+    },
+    {
+      "name": "sol-1000-canonical",
+      "path": "/rovers/curiosity",
+      "query": "sol=01000",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 1000,
+        "earth_date": "2012-11-16",
+        "photos": 1234
+      },
+      "expect": {
+        "canonical": "https://solindex.net/rovers/curiosity?sol=1000",
+        "robots": null
+      }
+    },
+    {
+      "name": "sol-with-camera-filter-noindex",
+      "path": "/rovers/curiosity",
+      "query": "sol=100&camera=MAST",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "photos": 1234
+      },
+      "expect": {
+        "title": "Curiosity photos, sol 100 (2012-11-16) — Sol Index",
+        "description": "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Curiosity photos, sol 100",
+        "lead": [
+          "1,234 raw photos taken by Curiosity on Martian day 100, 2012-11-16 on Earth."
+        ]
+      }
+    },
+    {
+      "name": "rover-page-parameter-noindex",
+      "path": "/rovers/curiosity",
+      "query": "page=2",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity photos from Mars — Sol Index",
+        "description": "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Curiosity photos",
+        "lead": [
+          "791,788 raw photos taken by Curiosity on Mars, up to sol 999. Landed on 2012-08-06."
+        ]
+      }
+    },
+    {
+      "name": "search-with-filter-noindex",
+      "path": "/search",
+      "query": "rovers=spirit",
+      "facts": {},
+      "expect": {
+        "title": "Search Mars photos — Sol Index",
+        "description": "Search the photos of all rovers.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Search",
+        "lead": [
+          "Search the photos of all rovers."
+        ]
+      }
+    },
+    {
+      "name": "mars-with-coordinates-noindex",
+      "path": "/mars",
+      "query": "lat=1&lon=2",
+      "facts": {},
+      "expect": {
+        "title": "Map of Mars with rover landing sites — Sol Index",
+        "description": "A map of the whole planet with the landing sites of the rovers.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Whole Mars",
+        "lead": [
+          "A map of the whole planet with the landing sites of the rovers."
+        ]
+      }
+    },
+    {
+      "name": "mars-clean",
+      "path": "/mars",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Map of Mars with rover landing sites — Sol Index",
+        "description": "A map of the whole planet with the landing sites of the rovers.",
+        "canonical": "https://solindex.net/mars",
+        "robots": null,
+        "h1": "Whole Mars",
+        "lead": [
+          "A map of the whole planet with the landing sites of the rovers."
+        ]
+      }
+    },
+    {
+      "name": "route-map",
+      "path": "/rovers/curiosity/map",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photos": 791788,
+        "max_sol": 999,
+        "landing_date": "2012-08-06"
+      },
+      "expect": {
+        "title": "Curiosity route map on Mars — Sol Index",
+        "description": "The path Curiosity has driven on Mars, with photos taken along the way.",
+        "canonical": "https://solindex.net/rovers/curiosity/map",
+        "robots": null,
+        "h1": "Curiosity route map",
+        "lead": [
+          "The path Curiosity has driven on Mars, with photos taken along the way."
+        ]
+      }
+    },
+    {
+      "name": "samples",
+      "path": "/rovers/perseverance/samples",
+      "query": "",
+      "facts": {
+        "rover": "perseverance",
+        "rover_name": "Perseverance"
+      },
+      "expect": {
+        "title": "Perseverance rock samples from Mars — Sol Index",
+        "description": "Rock samples collected by Perseverance: where and when each was taken, with photos.",
+        "canonical": "https://solindex.net/rovers/perseverance/samples",
+        "robots": null,
+        "h1": "Perseverance rock samples",
+        "lead": [
+          "Rock samples collected by Perseverance: where and when each was taken, with photos."
+        ]
+      }
+    },
+    {
+      "name": "photo",
+      "path": "/photos/1",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photo_id": 1,
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "camera_name": "Front Hazard Avoidance Camera",
+        "photo_title": "Sol 100: Front Hazcam",
+        "credit": "NASA/JPL-Caltech"
+      },
+      "expect": {
+        "title": "Curiosity, Front Hazard Avoidance Camera, sol 100 — photo 1 — Sol Index",
+        "description": "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech.",
+        "canonical": "https://solindex.net/photos/1",
+        "robots": null,
+        "h1": "Sol 100: Front Hazcam",
+        "lead": [
+          "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech."
+        ]
+      }
+    },
+    {
+      "name": "photo-from-parameter-dropped",
+      "path": "/photos/1",
+      "query": "from=%2Frovers%2Fcuriosity%3Fsol%3D100",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photo_id": 1,
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "camera_name": "Front Hazard Avoidance Camera",
+        "photo_title": "Sol 100: Front Hazcam",
+        "credit": "NASA/JPL-Caltech"
+      },
+      "expect": {
+        "title": "Curiosity, Front Hazard Avoidance Camera, sol 100 — photo 1 — Sol Index",
+        "description": "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech.",
+        "canonical": "https://solindex.net/photos/1",
+        "robots": null,
+        "h1": "Sol 100: Front Hazcam",
+        "lead": [
+          "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech."
+        ]
+      }
+    },
+    {
+      "name": "photo-without-title",
+      "path": "/photos/1",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photo_id": 1,
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "camera_name": "Front Hazard Avoidance Camera",
+        "credit": "NASA/JPL-Caltech"
+      },
+      "expect": {
+        "title": "Curiosity, Front Hazard Avoidance Camera, sol 100 — photo 1 — Sol Index",
+        "description": "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech.",
+        "canonical": "https://solindex.net/photos/1",
+        "robots": null,
+        "h1": "Front Hazard Avoidance Camera, sol 100",
+        "lead": [
+          "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech."
+        ]
+      }
+    },
+    {
+      "name": "photo-without-credit",
+      "path": "/photos/1",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photo_id": 1,
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "camera_name": "Front Hazard Avoidance Camera",
+        "photo_title": "Sol 100: Front Hazcam"
+      },
+      "expect": {
+        "title": "Curiosity, Front Hazard Avoidance Camera, sol 100 — photo 1 — Sol Index",
+        "description": "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16.",
+        "canonical": "https://solindex.net/photos/1",
+        "robots": null,
+        "h1": "Sol 100: Front Hazcam",
+        "lead": [
+          "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16."
+        ]
+      }
+    },
+    {
+      "name": "photo-title-with-placeholder-and-markup",
+      "path": "/photos/1",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "photo_id": 1,
+        "sol": 100,
+        "earth_date": "2012-11-16",
+        "camera_name": "Front Hazard Avoidance Camera",
+        "photo_title": "{rover} </script><script>alert(1)</script>\"'&",
+        "credit": "NASA/JPL-Caltech"
+      },
+      "expect": {
+        "title": "Curiosity, Front Hazard Avoidance Camera, sol 100 — photo 1 — Sol Index",
+        "description": "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech.",
+        "canonical": "https://solindex.net/photos/1",
+        "robots": null,
+        "h1": "{rover} </script><script>alert(1)</script>\"'&",
+        "lead": [
+          "Mars photo taken by Curiosity with Front Hazard Avoidance Camera on sol 100, 2012-11-16. Credit: NASA/JPL-Caltech."
+        ]
+      }
+    },
+    {
+      "name": "photo-does-not-exist",
+      "path": "/photos/999999999",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "canonical": null,
+        "robots": "noindex, follow"
+      }
+    },
+    {
+      "name": "sol-without-photos",
+      "path": "/rovers/curiosity",
+      "query": "sol=999999",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 999999
+      },
+      "expect": {
+        "canonical": null,
+        "robots": "noindex, follow"
+      }
+    },
+    {
+      "name": "sol-not-a-number",
+      "path": "/rovers/curiosity",
+      "query": "sol=abc",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity"
+      },
+      "expect": {
+        "canonical": null,
+        "robots": "noindex, follow"
+      }
+    },
+    {
+      "name": "service-status",
+      "path": "/status",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Status — Sol Index",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Status",
+        "lead": null
+      }
+    },
+    {
+      "name": "service-keys",
+      "path": "/keys",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "API keys — Sol Index",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "API keys",
+        "lead": null
+      }
+    },
+    {
+      "name": "service-keys-confirm",
+      "path": "/keys/confirm",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Confirm a key — Sol Index",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Confirm a key",
+        "lead": null
+      }
+    },
+    {
+      "name": "service-keys-manage",
+      "path": "/keys/manage",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Manage keys — Sol Index",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Manage keys",
+        "lead": null
+      }
+    },
+    {
+      "name": "service-keys-delete",
+      "path": "/keys/delete",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Delete an account — Sol Index",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "h1": "Delete an account",
+        "lead": null
+      }
+    },
+    {
+      "name": "map-rover-outside-list",
+      "path": "/rovers/ingenuity/map",
+      "query": "",
+      "facts": {
+        "rover": "ingenuity",
+        "rover_name": "Ingenuity"
+      },
+      "expect": {
+        "title": "Ingenuity route map on Mars — Sol Index",
+        "h1": "Ingenuity route map",
+        "description": "The path Ingenuity has driven on Mars, with photos taken along the way.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null,
+        "links": [
+          {
+            "href": "/rovers/ingenuity/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/ingenuity/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "name": "samples-rover-outside-list",
+      "path": "/rovers/curiosity/samples",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity"
+      },
+      "expect": {
+        "title": "Curiosity rock samples from Mars — Sol Index",
+        "h1": "Curiosity rock samples",
+        "description": "Rock samples collected by Curiosity: where and when each was taken, with photos.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null,
+        "links": [
+          {
+            "href": "/rovers/curiosity/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/curiosity/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "name": "flights-rover-outside-list",
+      "path": "/rovers/spirit/flights",
+      "query": "",
+      "facts": {
+        "rover": "spirit",
+        "rover_name": "Spirit"
+      },
+      "expect": {
+        "title": "Spirit flights on Mars — Sol Index",
+        "h1": "Spirit flights",
+        "description": "Flights of Spirit on Mars.",
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null,
+        "links": [
+          {
+            "href": "/rovers/spirit/timeline",
+            "text": "Timeline"
+          },
+          {
+            "href": "/rovers/spirit/map",
+            "text": "Route map"
+          },
+          {
+            "href": "/",
+            "text": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "name": "flights-rover-inside-list",
+      "path": "/rovers/Ingenuity/flights",
+      "query": "",
+      "facts": {
+        "rover": "ingenuity",
+        "rover_name": "Ingenuity"
+      },
+      "expect": {
+        "canonical": "https://solindex.net/rovers/ingenuity/flights",
+        "robots": null
+      }
+    },
+    {
+      "name": "unknown-rover-not-found",
+      "path": "/rovers/foo",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Page not found — Sol Index",
+        "h1": "Page not found",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null
+      }
+    },
+    {
+      "name": "unknown-rover-subpage-not-found",
+      "path": "/rovers/foo/map",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Page not found — Sol Index",
+        "h1": "Page not found",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null
+      }
+    },
+    {
+      "name": "unknown-path-not-found",
+      "path": "/nope",
+      "query": "",
+      "facts": {},
+      "expect": {
+        "title": "Page not found — Sol Index",
+        "h1": "Page not found",
+        "description": null,
+        "canonical": null,
+        "robots": "noindex, follow",
+        "lead": null
+      }
+    },
+    {
+      "name": "conditions-sol-with-photos",
+      "path": "/rovers/curiosity/sols/100/conditions",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity",
+        "sol": 100,
+        "photos": 1234,
+        "earth_date": "2012-11-16"
+      },
+      "expect": {
+        "canonical": "https://solindex.net/rovers/curiosity/sols/100/conditions",
+        "robots": null
+      }
+    },
+    {
+      "name": "conditions-sol-without-photos",
+      "path": "/rovers/curiosity/sols/999999/conditions",
+      "query": "",
+      "facts": {
+        "rover": "curiosity",
+        "rover_name": "Curiosity"
+      },
+      "expect": {
+        "canonical": null,
+        "robots": "noindex, follow"
+      }
+    }
+  ]
+}

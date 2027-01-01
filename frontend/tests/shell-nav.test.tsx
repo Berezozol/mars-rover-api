@@ -351,12 +351,25 @@ describe("shell AC-3 one h1 on a placeholder page", () => {
   );
 });
 
+/** The page's own `h1`: a loading placeholder has one too, but it goes away with the placeholder. */
+const loadedH1 = () =>
+  waitFor(() => {
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.closest("[data-skeleton]")).toBeNull();
+    return h1;
+  });
+const skeletonH1 = (name: string) =>
+  waitFor(() => {
+    const h1 = screen.getByRole("heading", { level: 1, name });
+    expect(h1.closest("[data-skeleton]")).not.toBeNull();
+  });
+
 describe("shell AC-3 focus after a navigation", () => {
   it("shell AC-3 a link to a page moves focus to its h1 (tabindex -1)", async () => {
     open("/no-such-page");
     await screen.findByRole("heading", { level: 1, name: "Page not found" });
     fireEvent.click(within(mainNav()).getByRole("link", { name: "Search" }));
-    const h1 = await screen.findByRole("heading", { level: 1 });
+    const h1 = await loadedH1();
     expect(h1.textContent).not.toBe("Page not found");
     await waitFor(() => expect(document.activeElement).toBe(h1));
     expect(h1.getAttribute("tabindex")).toBe("-1");
@@ -368,7 +381,7 @@ describe("shell AC-3 focus after a navigation", () => {
     open("/no-such-page", { "/api/v2/photos/777": () => slow });
     await screen.findByRole("heading", { level: 1, name: "Page not found" });
     navigate("/photos/777");
-    await waitFor(() => expect(screen.queryByRole("heading", { level: 1 })).toBeNull());
+    await skeletonH1("Photo 777");
     await waitFor(() => expect(document.activeElement).toBe(document.querySelector("main")));
     release(
       new Response(JSON.stringify({ ...detailFor(777) }), {
@@ -376,7 +389,7 @@ describe("shell AC-3 focus after a navigation", () => {
         headers: { "Content-Type": "application/json" },
       }),
     );
-    const h1 = await screen.findByRole("heading", { level: 1 });
+    const h1 = await loadedH1();
     await waitFor(() => expect(document.activeElement).toBe(h1));
   });
 
@@ -396,7 +409,7 @@ describe("shell AC-3 focus after a navigation", () => {
         headers: { "Content-Type": "application/json" },
       }),
     );
-    await screen.findByRole("heading", { level: 1 });
+    await loadedH1();
     expect(document.activeElement).toBe(select);
   });
 
@@ -420,7 +433,7 @@ describe("shell AC-3 focus after a navigation", () => {
     } finally {
       vi.useRealTimers();
     }
-    await screen.findByRole("heading", { level: 1 });
+    await loadedH1();
     expect(document.activeElement).toBe(document.querySelector("main"));
   });
 
@@ -428,7 +441,7 @@ describe("shell AC-3 focus after a navigation", () => {
     open("/no-such-page");
     await screen.findByRole("heading", { level: 1, name: "Page not found" });
     fireEvent.click(within(mainNav()).getByRole("link", { name: "Search" }));
-    const h1 = await screen.findByRole("heading", { level: 1 });
+    const h1 = await loadedH1();
     await waitFor(() => expect(document.activeElement).toBe(h1));
     window.history.back();
     const back = await screen.findByRole("heading", { level: 1, name: "Page not found" });

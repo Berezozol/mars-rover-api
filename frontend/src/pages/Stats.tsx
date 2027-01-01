@@ -14,7 +14,7 @@ import {
 import { Pager } from "../components/Pager";
 import { ErrorAlert, PageSkeleton } from "../components/States";
 import { fmt, statusLabel, visibleRovers } from "../lib/format";
-import { useAsync, useMedia, useRovers, useTitle, type Async } from "../lib/hooks";
+import { useAsync, useMedia, useRovers, type Async } from "../lib/hooks";
 import { defaultFilters, searchHref } from "../lib/search";
 import {
   activeStatsCount,
@@ -32,12 +32,21 @@ import {
 } from "../lib/stats";
 import { Link, navigate, useLocation } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { pageText as staticText, useHead } from "../seo/head";
+import { PageLead } from "../components/PageLead";
 
 export function Stats() {
   const [rovers, reload] = useRovers();
-  useTitle("Stats — Sol Index");
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rovers…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  const head = useHead({});
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rovers…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   return <StatsPage rovers={visibleRovers(rovers.data)} />;
 }
 
@@ -178,10 +187,7 @@ function StatsPage({ rovers }: { rovers: Rover[] }) {
         <h1>Stats</h1>
         <span class="small muted">How many photos each rover has sent</span>
       </div>
-      <p class="lede muted">
-        How many photos each rover has sent, by month, year or camera. Counts come from the same
-        sync summaries as the Timeline, so they are instant.
-      </p>
+      <PageLead lead={staticText("/stats").lead} class="lede muted" />
 
       <form
         class="card filters-card"

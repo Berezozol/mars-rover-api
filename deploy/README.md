@@ -72,6 +72,7 @@ the image.
 | `ADMIN_TOKEN` | no | enables `/api/v2/admin/*`; empty = admin routes return 404. At least 16 characters. Pass as a secret |
 | `CORS_ORIGINS` | no | JSON list, default `["*"]` |
 | `DB_CONNECT_TIMEOUT_SECONDS` | no | default 5 |
+| `SITE_BASE_URL` | VPS: set | canonical address of the web interface, `https://solindex.net` (scheme and host only; an invalid value stops the start). The VPS `compose.yml` sets it (override in `.env`); elsewhere (laptop, development) leave it unset: no canonical links, no `Sitemap` line, `/sitemap.xml` answers 404. Not `PUBLIC_BASE_URL` (the API host) |
 | `FORWARDED_ALLOW_IPS` | no | uvicorn trusts `X-Forwarded-*` only from these addresses (default `127.0.0.1`); set to the reverse proxy address behind a proxy; comma-separated addresses and CIDR networks. Avoid `*` (the client then controls its own IP). Laptop: Docker gateway ranges (see below). VPS: `172.28.0.1`, the default in `compose.yml` (gateway of the fixed compose subnet; see "Decisions" under "VPS (Contabo) + Caddy"); change it in `.env` only to the exact peer address the rollout check shows |
 | `UVICORN_LIMIT_CONCURRENCY` | no | default 384 (image and VPS `compose.yml`): server-wide safety-net ceiling of open connections plus requests in flight; above it uvicorn answers `503 Service Unavailable` (text/plain) before the application sees the request. Read by uvicorn itself, not by `Settings`. See "Edge limits" |
 | `RATE_LIMIT_ENABLED` | no | default `true`: per-IP limit on `/api/v1`, `/mars-photos/api/v1`, `/api/v2` (and nothing else: the web interface, `/docs`, `/health` are free of it) |
@@ -1083,6 +1084,7 @@ MAST_LEFT 96.7 %, MAST_RIGHT 98.2 %, MAHLI 99.5 %, MARDI 84.5 %). Check
 | A visitor reports that the site does not load, others are fine | `sudo bash /srv/mars/repo/deploy/vps/limits.sh status`: a rising `counter` in a rule named `conn ...` or `rate ...` | nftables limits (one address or `/48` over its budget, often a shared NAT). Proof: the same visitor on mobile data works. Relief: raise the number (`CONN_MAX_V4=400 limits.sh apply`) or `limits.sh remove` while investigating |
 | Telegram "container umami ..." / "umami /api/heartbeat ..." | `docker compose --profile analytics ps -a umami`, `docker compose logs --tail 200 umami` | only statistics are lost, the site is fine. Most likely the database (`docker compose ps db`) or a bad `UMAMI_APP_SECRET`/`UMAMI_DB_PASSWORD` after an edit of `.env`. Restart: `docker compose --profile analytics up -d umami`. Section 12 |
 | Telegram "database umami is ... MB" | `docker compose exec db psql -U mars -d postgres -Atc "select pg_size_pretty(pg_database_size('umami'))"`, `docker compose --profile analytics ps -a umami`, `docker compose logs caddy \| grep _s/api/send` | a flood of events (or a retention job that stopped) fills the shared database volume. From `UMAMI_DB_STOP_GB` the guard has stopped Umami itself. Recovery in section 12, "Disk guard" |
+| `/sitemap.xml` answers `404` or `robots.txt` has no `Sitemap` line | `docker compose exec app printenv SITE_BASE_URL` | empty or old `compose.yml`: run `update.sh --skip-pull`; a value with a path or a wrong scheme stops the app at start. `503` on the sitemaps means the database did not answer |
 | App log: `permission denied for ...` | `docker compose logs --tail 100 app` | the restricted role lacks a grant: run `update.sh --skip-pull` (re-applies `db-roles.sql`); if it persists, the new code needs owner rights: a code or `db-roles.sql` change, not the owner password |
 
 ### 9. Edge limits
@@ -2330,7 +2332,7 @@ From any machine with the repository and uv (outside the laptop is best: it also
 uv run python deploy/smoke.py https://mars-api.sungrazing-menkent.ts.net
 ```
 
-22 requests (17 count against the per-IP limit of 60/min; one more when `/openapi.json`
+About 45 requests (17 count against the per-IP limit of 60/min; one more when `/openapi.json`
 redirects), redirects are not followed except that one. Checks:
 `/health` 200; `/` 200 HTML containing `id="app"` (the Sol Index interface, not the old
 developers page) and one `/assets/*.js` from it with `Cache-Control: immutable`; `/developers`
@@ -2349,3 +2351,27 @@ error fails in every mode.
 The flag `--with-mer-image` adds a `GET` of that image (`200 image/jpeg`): it makes the server
 download and convert a PDS file, so use it after deploying the MER stage, not routinely.
 Exit code 0 when all pass, 1 otherwise.
+
+Search rules (when `routes.json` and the search release are there): `/nope` is `404` with
+`noindex`; `/rovers/curiosity/timeline` is `200` with its own title and canonical address;
+`/robots.txt`, `/sitemap.xml`, each sitemap file and the first address of each answer `200`.
+Against a version from before the search release (neither `/seo.json` nor `/robots.txt`, as after
+a rollback) the check `robots.txt and sitemaps` passes as `NOT CHECKED: previous version` and the
+404 page must equal the 200 page as before; only one of the two present fails. Right after a
+release add `--require-search`: then a previous version fails too (the weekly release passes it for
+the version it releases only, not for the one before it or after a rollback). A `5xx` from
+`/robots.txt` always fails. The title check asks up to 3 times, because the app serves the plain page
+when the page data is late; the output says when that happened. On `solindex.net` and
+`api.solindex.net` a `robots.txt` without a `Sitemap` line always fails (`SITE_BASE_URL` missing);
+on other hosts it means the setting is off and `/sitemap.xml` must answer `404`.
+
+## Search engines
+
+- **Ownership** is confirmed by a DNS TXT record on `solindex.net` (Google: done 2027-01-01). The
+  record must stay: removing it loses the access to Search Console. Check it before any DNS move.
+- **Sitemap:** submit `https://solindex.net/sitemap.xml` once, in Google Search Console
+  ("Sitemaps") and in Yandex Webmaster ("Indexing", "Sitemap files"), after the release.
+- **After a release:** `uv run python deploy/smoke.py --require-site-404 --require-search
+  https://solindex.net`; `curl -s https://solindex.net/robots.txt` shows the `Sitemap` line; in the
+  app log no warning about `seo.json` or `SITE_BASE_URL`. A week later: the sitemap is accepted,
+  no crawl errors, the canonical chosen by the search engine is ours.

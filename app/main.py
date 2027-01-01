@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +26,8 @@ from app.api.llms import router as llms_router
 from app.api.middleware.usage import UsageMiddleware
 from app.api.nocors import NoCorsMiddleware
 from app.api.ratelimit import RateLimitMiddleware, ResponseSizeMiddleware
+from app.api.sitemap import SitemapCache
+from app.api.sitemap import router as sitemap_router
 from app.api.v2 import router as v2_router
 from app.api.v2.account import deletion_router
 from app.api.v2.account import router as account_router
@@ -36,6 +39,7 @@ from app.core.config import (
     check_admin_token,
     check_pool_settings,
     check_signup_settings,
+    check_site_base_url,
     get_settings,
 )
 from app.core.errors import register_exception_handlers
@@ -56,11 +60,14 @@ from app.services.mer_images import MerImageService
 from app.services.sample_sync import SampleSyncService
 from app.services.scheduler import AlertScheduler, ApiKeyScheduler, SyncScheduler, UsageScheduler
 from app.services.signup_guard import PowGuard, SignupAlerts, SignupStats
+from app.services.site_pages import RoverCache
 from app.services.sync import SyncService
 from app.services.usage import UsageCounter, UsageService
 from app.sources.base import SourceAdapter
 from app.sources.http import UpstreamClient
 from app.sources.registry import build_adapter
+
+logger = logging.getLogger(__name__)
 
 # Most clients (addresses or networks) one mail request limiter tracks.
 SIGNUP_MAX_KEYS = 5_000
@@ -100,6 +107,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     - ``usage_counter`` (``UsageCounter``, ``clock``, ``dropped``, ``pending``; only with
       USAGE_STATS_ENABLED, else None) and ``usage_service`` (``UsageService``: ``await flush()``,
       ``await rollup()``, ``clock``; always present): request statistics of stage 23.
+    - ``site_base_url`` (SITE_BASE_URL or None), ``site_rover_cache`` (``RoverCache``),
+      ``sitemap_cache`` (``SitemapCache``: ``ttl``, ``clock``, ``clear()``) and ``frontend``
+      (``FrontendFallback`` or None without a web interface build).
     - ``health_sync_cache``: ``FreshnessCache`` of /health/sync (``ttl``, ``clock``, ``clear()``).
     """
     settings = settings or get_settings()
@@ -107,7 +117,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     check_admin_token(settings.admin_token)
     check_pool_settings(settings)
     check_signup_settings(settings)
+    site_base_url = check_site_base_url(settings.site_base_url)
     configure_logging(settings.log_level)
+    if site_base_url is None:
+        logger.warning("SITE_BASE_URL is not set: no canonical links and no sitemap")
 
     # Requests get a statement timeout and a short pool wait; the sync service, alerts and
     # loaders use their own engine without a statement limit (long upserts and backfills).
@@ -178,6 +191,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Heavy v2 searches in flight (tests may read ``in_use`` or replace the gate).
     app.state.heavy_query_gate = HeavyQueryGate(settings.heavy_query_concurrency)
     app.state.upstream_client = None
+    app.state.site_base_url = site_base_url
+    app.state.site_rover_cache = RoverCache()
+    app.state.sitemap_cache = SitemapCache()
+    app.state.frontend = None
     app.state.scheduler = None
     # Set when the scheduler starts (SYNC_ENABLED): the rover position loader.
     app.state.location_sync_service = None
@@ -288,6 +305,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(home_router)
     app.include_router(llms_router)
+    app.include_router(sitemap_router)
     if not mount_frontend(app, settings.frontend_dist_dir):
         app.include_router(root_home_router)
     app.include_router(health_router)

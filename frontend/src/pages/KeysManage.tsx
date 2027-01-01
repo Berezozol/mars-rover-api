@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
 import type { AccountInfo, KeyInfo } from "../api/types";
 import { type KeyAction, KeyBox, KeyError, SaveNowWarning } from "../components/KeyParts";
-import { useTitle } from "../lib/hooks";
 import { fmtUtc } from "../lib/keys";
 import { Link } from "../router";
+import { useHead } from "../seo/head";
 
 /** `API_KEY_MAX_PER_ACCOUNT`; the server has the last word (`409 key_limit_reached`). */
 const MAX_KEYS = 2;
@@ -21,7 +21,7 @@ const num = (n: number) => n.toLocaleString("en-US");
 
 /** `/keys/manage`: the key is the login. It lives in this component's state and nowhere else. */
 export function KeysManage() {
-  useTitle("My keys — Sol Index");
+  useHead({});
   const [input, setInput] = useState("");
   const [reveal, setReveal] = useState(false);
   const [apiKey, setApiKey] = useState("");

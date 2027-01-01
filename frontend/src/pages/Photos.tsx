@@ -12,9 +12,12 @@ import { Subscribe } from "../components/Subscribe";
 import { EmptyState, ErrorAlert, GridSkeleton, PageSkeleton } from "../components/States";
 import { fmt, short, statusLabel } from "../lib/format";
 import { stopLabel, type StopFilter } from "../lib/maplinks";
-import { roverTitle, useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useMedia, useRovers } from "../lib/hooks";
 import { Link, navigate, qs, useQuery, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { useHead } from "../seo/head";
+import { roverFacts, useRoverHead } from "../seo/useRoverHead";
+import { PageLead } from "../components/PageLead";
 
 const PER_PAGE_CHOICES = [24, 48, 96];
 
@@ -66,10 +69,19 @@ export function photosUrl(rover: string, f: Filters): string {
 
 export function Photos({ roverId }: { roverId: string }) {
   const [rovers, reload] = useRovers();
-  useTitle(roverTitle("Photos", roverId, rovers));
+  const found = rovers.status === "ok" ? rovers.data.find((r) => r.id === roverId) : undefined;
+  // With photos, `Browser` keeps the head: a sol needs the data of its list.
+  const head = useRoverHead(roverId, rovers, { off: !!found && found.max_sol !== null });
 
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rover…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   const rover = rovers.data.find((r) => r.id === roverId);
   if (!rover) {
     return (
@@ -90,9 +102,11 @@ export function Photos({ roverId }: { roverId: string }) {
     <>
       <RoverTabs rovers={rovers.data} current={rover.id} to={(id) => `/rovers/${id}`} />
       <ViewTabs rover={rover.id} name={rover.name} current="photos" />
-      <PageHead rover={rover} />
       {rover.max_sol === null ? (
-        <EmptyState title="No photos yet">This rover has no imported photos.</EmptyState>
+        <>
+          <PageHead rover={rover} h1={head.h1} lead={head.lead} />
+          <EmptyState title="No photos yet">This rover has no imported photos.</EmptyState>
+        </>
       ) : (
         <Browser rover={rover} maxSol={rover.max_sol} />
       )}
@@ -101,11 +115,17 @@ export function Photos({ roverId }: { roverId: string }) {
   );
 }
 
-function PageHead({ rover }: { rover: Rover }) {
+interface HeadProps {
+  rover: Rover;
+  h1: string | null;
+  lead: string[] | null;
+}
+
+function PageHead({ rover, h1, lead }: HeadProps) {
   const q = useQuery();
   return (
     <div class="page-head">
-      <h1>{rover.name} photos</h1>
+      <h1>{h1 ?? `${rover.name} photos`}</h1>
       <span class={`badge ${rover.status === "active" ? "badge-active" : "badge-complete"}`}>
         {statusLabel(rover.status)}
       </span>
@@ -125,6 +145,11 @@ function PageHead({ rover }: { rover: Rover }) {
           camera={q.get("camera")?.toUpperCase() || undefined}
           sampleType={q.get("sample_type") || undefined}
         />
+      )}
+      {lead && (
+        <div class="page-head-lead">
+          <PageLead lead={lead} />
+        </div>
       )}
     </div>
   );
@@ -202,6 +227,23 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
     !wide && anchorSol !== undefined && anchorSol < maxSol ? anchorSol + 1 : undefined;
   const solDate = photos.status === "ok" ? photos.data.items[0]?.earth_date : undefined;
 
+  // The head of a sol counts the whole sol: with filters, from the per-camera counts.
+  const unfiltered = !(f.camera || f.sample_type || stopped || byDate);
+  const solPhotos = unfiltered
+    ? photos.status === "ok"
+      ? photos.data.total
+      : undefined
+    : cameras.status === "ok" && !wide
+      ? cameras.data.reduce((n, c) => n + c.total_photos, 0)
+      : undefined;
+  const head = useHead(
+    f.sol === undefined
+      ? roverFacts(rover)
+      : photos.status === "ok"
+        ? { ...roverFacts(rover), photos: solPhotos, earth_date: solDate }
+        : undefined,
+  );
+
   const go = (next: Filters, opts?: { replace?: boolean }) =>
     navigate(photosUrl(rover.id, next), opts);
   // Changing a filter returns to page 1.
@@ -234,6 +276,7 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
 
   return (
     <>
+      <PageHead rover={rover} h1={head.h1} lead={head.lead} />
       <FilterForm
         rover={rover}
         maxSol={maxSol}

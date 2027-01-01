@@ -1,8 +1,10 @@
 """Application settings. Every configurable value is read from here."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -166,6 +168,10 @@ class Settings(BaseSettings):
     # the Host header is ignored. Empty: a valid Host is used, else http://localhost.
     public_base_url: str | None = None
 
+    # Origin of the public web site: canonical links, og:url and the sitemap. Unset: none of
+    # them. Never taken from the Host header or PUBLIC_BASE_URL.
+    site_base_url: str | None = None
+
     admin_token: SecretStr | None = None
     cors_origins: list[str] = ["*"]
 
@@ -275,6 +281,11 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_cache_dir(cls, value: Path) -> Path:
         return value if value.is_absolute() else PROJECT_ROOT / value
+
+    @field_validator("site_base_url", mode="after")
+    @classmethod
+    def _check_site_base_url(cls, value: str | None) -> str | None:
+        return check_site_base_url(value)
 
     @field_validator("mer_pds_base_url", mode="after")
     @classmethod
@@ -413,6 +424,28 @@ def check_signup_settings(settings: Settings) -> None:
     ):
         if not (value or "").strip():
             raise ValueError(f"{name} is required when KEY_SIGNUP_ENABLED is true")
+
+
+_SITE_HOST = re.compile(r"[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]")
+
+
+def check_site_base_url(value: str | None) -> str | None:
+    """``value`` as an http(s) origin without the trailing slash; None when empty."""
+    text = (value or "").strip().removesuffix("/")
+    if not text:
+        return None
+    error = ValueError("SITE_BASE_URL must be an http or https origin without a path")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise error from None
+    host = parts.netloc if port is None else parts.netloc.rsplit(":", 1)[0]
+    if parts.scheme not in ("http", "https") or _SITE_HOST.fullmatch(host) is None:
+        raise error
+    if text != f"{parts.scheme}://{parts.netloc}" or parts.netloc.endswith(":"):
+        raise error
+    return text
 
 
 MIN_ADMIN_TOKEN_LENGTH = 16

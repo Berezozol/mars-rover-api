@@ -15,7 +15,7 @@ import { Pager } from "../components/Pager";
 import { PhotoTile } from "../components/PhotoTile";
 import { ErrorAlert, GridSkeleton, PageSkeleton } from "../components/States";
 import { fmt, visibleRovers } from "../lib/format";
-import { useAsync, useMedia, useRovers, useTitle } from "../lib/hooks";
+import { useAsync, useMedia, useRovers } from "../lib/hooks";
 import {
   activeCount,
   defaultFilters,
@@ -40,12 +40,21 @@ import {
 } from "../lib/search";
 import { navigate, useLocation, useRestoreScroll } from "../router";
 import { ApiHint } from "../components/ApiHint";
+import { pageText, useHead } from "../seo/head";
+import { PageLead } from "../components/PageLead";
 
 export function Search() {
   const [rovers, reload] = useRovers();
-  useTitle("Search photos — Sol Index");
-  if (rovers.status === "loading") return <PageSkeleton label="Loading rovers…" />;
-  if (rovers.status === "error") return <ErrorAlert error={rovers.error} onRetry={reload} />;
+  const head = useHead({});
+  if (rovers.status === "loading") return <PageSkeleton label="Loading rovers…" head={head} />;
+  if (rovers.status === "error") {
+    return (
+      <>
+        <PageLead h1={head.h1} lead={head.lead} />
+        <ErrorAlert error={rovers.error} onRetry={reload} />
+      </>
+    );
+  }
   return <SearchPage rovers={visibleRovers(rovers.data)} />;
 }
 
@@ -189,10 +198,7 @@ function SearchPage({ rovers }: { rovers: Rover[] }) {
             : applied.rovers.map(nameOf).join(" + ")}
         </span>
       </div>
-      <p class="lede muted">
-        Find photos from several rovers at once: by sol or date, camera, time of day on Mars and
-        frame size. For one rover and one sol, the rover photo browser is quicker.
-      </p>
+      <PageLead lead={pageText("/search").lead} class="lede muted" />
 
       <form
         ref={formRef}

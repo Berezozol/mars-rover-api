@@ -1,5 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { describeError } from "../api/errors";
+import type { Head } from "../seo/head";
+import { PageLead } from "./PageLead";
 
 const ICON_ERR = (
   <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
@@ -114,10 +116,18 @@ export function EmptyState({
   );
 }
 
-export function PageSkeleton({ label = "Loading…" }: { label?: string }) {
+/** `head`: for a skeleton that stands in for the whole page, which then keeps its `h1` and lead. */
+export function PageSkeleton({
+  label = "Loading…",
+  head,
+}: {
+  label?: string;
+  head?: Pick<Head, "h1" | "lead">;
+}) {
   return (
-    <div role="status" aria-live="polite">
+    <div role="status" aria-live="polite" data-skeleton>
       <span class="visually-hidden">{label}</span>
+      {head && <PageLead h1={head.h1} lead={head.lead} />}
       <div
         class="skeleton"
         style={{ height: "32px", width: "40%", marginBottom: "16px" }}

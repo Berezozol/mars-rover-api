@@ -154,20 +154,18 @@ describe("Data: header dropdown menu (AC-40)", () => {
 });
 
 describe("Data: routes, titles and overview (AC-41)", () => {
-  const PAGES: [string, RegExp][] = [
-    ["/data/samples", /Rock samples/],
-    ["/data/radiation", /Radiation/],
-    ["/data/weather", /Weather/],
+  const PAGES: [string, RegExp, string][] = [
+    ["/data/samples", /Rock samples/, "Rock samples from Mars — Sol Index"],
+    ["/data/radiation", /Radiation/, "Radiation on Mars — Sol Index"],
+    ["/data/weather", /Weather/, "Mars weather by sol — Sol Index"],
   ];
 
-  for (const [path, name] of PAGES) {
-    it(`AC-41 ${path} is a full page with an h1 and the title "<Name> — Sol Index"`, async () => {
+  for (const [path, name, title] of PAGES) {
+    it(`AC-41 ${path} is a full page with an h1 and the title "${title}"`, async () => {
       routes();
       open(path);
       expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
-      await waitFor(() => expect(document.title).toMatch(/ — Sol Index$/));
-      expect(document.title).toMatch(name);
-      expect(document.title).not.toMatch(/^Data — /);
+      await waitFor(() => expect(document.title).toBe(title));
     });
   }
 

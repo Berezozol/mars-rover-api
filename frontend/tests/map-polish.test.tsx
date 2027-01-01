@@ -529,12 +529,12 @@ describe("map-polish AC-11 the tab title of a rover page", () => {
   };
 
   it.each(["/rovers/nosuch", "/rovers/nosuch/map", "/rovers/nosuch/timeline"])(
-    "map-polish AC-11 %s: 'Rover not found — Sol Index'",
+    "map-polish AC-11 %s: 'Page not found — Sol Index'",
     async (path) => {
       mockApi(rovers);
       open(path);
       await screen.findByRole("heading", { level: 1, name: "Rover not found" });
-      await waitFor(() => expect(document.title).toBe("Rover not found — Sol Index"));
+      await waitFor(() => expect(document.title).toBe("Page not found — Sol Index"));
     },
   );
 
@@ -542,7 +542,7 @@ describe("map-polish AC-11 the tab title of a rover page", () => {
     mockApi({ ...rovers, ...photosApi });
     open("/rovers/perseverance");
     await screen.findAllByRole("img");
-    await waitFor(() => expect(document.title).toBe("Photos — Perseverance — Sol Index"));
+    await waitFor(() => expect(document.title).toBe("Perseverance photos from Mars — Sol Index"));
   });
 
   it("map-polish AC-11 Route map shows the display name, not the id", async () => {
@@ -559,7 +559,7 @@ describe("map-polish AC-11 the tab title of a rover page", () => {
     });
     open("/rovers/curiosity/map");
     await screen.findByRole("table");
-    await waitFor(() => expect(document.title).toBe("Route map — Curiosity — Sol Index"));
+    await waitFor(() => expect(document.title).toBe("Curiosity route map on Mars — Sol Index"));
   });
 
   it("map-polish AC-11 Timeline shows the display name", async () => {
@@ -568,12 +568,14 @@ describe("map-polish AC-11 the tab title of a rover page", () => {
       "/api/v2/rovers/perseverance/manifest": { rover: perseverance, sols: [] },
     });
     open("/rovers/perseverance/timeline");
-    await waitFor(() => expect(document.title).toBe("Timeline — Perseverance — Sol Index"));
+    await waitFor(() => expect(document.title).toBe("Perseverance mission timeline — Sol Index"));
   });
 
   it("map-polish AC-11 Samples shows the display name", async () => {
     mockApi(rovers);
     open("/rovers/perseverance/samples");
-    await waitFor(() => expect(document.title).toBe("Samples — Perseverance — Sol Index"));
+    await waitFor(() =>
+      expect(document.title).toBe("Perseverance rock samples from Mars — Sol Index"),
+    );
   });
 });

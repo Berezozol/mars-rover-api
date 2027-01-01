@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, keysApi } from "../api/client";
 import { DelayedNote, Honeypot, KeyError, MailStatus } from "../components/KeyParts";
-import { PowCancelled, sendWithPow, useTitle, usePow } from "../lib/hooks";
+import { PowCancelled, sendWithPow, usePow } from "../lib/hooks";
 import { clearLinkFlag, takeLinkFlag, takeToken, useNoReferrer } from "../lib/keys";
 import { Link } from "../router";
+import { useHead } from "../seo/head";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const EMAIL_HELP = "Enter a valid address: one “@”, no spaces, a domain with a dot.";
@@ -25,7 +26,7 @@ type Phase =
  * the deletion with a button. The token leaves the address at once; nothing is sent until the press.
  */
 export function KeysDelete() {
-  useTitle("Delete my data — Sol Index");
+  useHead({});
   useNoReferrer();
   const [link] = useState(() => {
     const hadHash = window.location.hash.length > 1;

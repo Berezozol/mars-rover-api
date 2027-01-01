@@ -404,7 +404,7 @@ solindex.net, api.solindex.net {
 		#    the app: /API/x is the web interface there too). Everything else, other methods
 		#    included, goes to the app;
 		#  - /assets/<file>: the file, immutable cache; a missing file goes to the app (its JSON 404);
-		#  - a top-level file of the build (favicon.svg, robots.txt, routes.json): the file, 1 hour;
+		#  - a top-level file of the build (favicon.svg, routes.json): the file, 1 hour;
 		#  - any other path: the app (index.html with 200 or 404, no-cache, ETag; compressed by the
 		#    app: gzip only, Caddy does not add zstd to app responses);
 		#  - no index.html in the build directory (no release published yet, broken link): nothing
@@ -441,9 +441,11 @@ solindex.net, api.solindex.net {
 				}
 			}
 
+			# robots.txt, sitemap.xml and /sitemaps/* are the app's (they depend on settings and the
+			# database): a file of that name in the build must not shadow them.
 			@top {
 				path_regexp ^/[^/]+$
-				not path_regexp (?i)^/index\.html$
+				not path_regexp (?i)^/(?:index\.html|robots\.txt|sitemap\.xml)$
 				file {
 					try_files {path}
 				}

@@ -81,3 +81,10 @@ they run against a server that already has data and serves `frontend/dist`.
 ## Test fixtures
 
 `tests/fixtures/*.json` are small, decimated real responses (route, stops, rovers; about 120 KB in total, minified, listed in `.prettierignore`). Regenerate them from a live API with `node scripts/make-fixtures.mjs https://your-deployment.example`.
+
+## Page texts for search engines
+
+`src/seo/pages.ts` holds the title, description, heading, lead and links of every route. The build
+emits them as `dist/seo.json` (the server puts them into the HTML between the `seo:` markers of
+`index.html`), and the interface shows the same strings. The build fails on a route without an entry
+or an unknown placeholder. `resolveHead` (`src/seo/head.ts`) mirrors the server's function.

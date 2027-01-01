@@ -15,7 +15,7 @@ import {
   type WrappedTile,
 } from "../lib/basemap";
 import { globalTileImageBounds } from "../lib/globalGrid";
-import { useMedia, useRovers, useTitle } from "../lib/hooks";
+import { useMedia, useRovers } from "../lib/hooks";
 import { landingOf, LANDING_SITES } from "../lib/landingSites";
 import {
   clampPos,
@@ -51,6 +51,7 @@ import { useMapWheel } from "../lib/useMapWheel";
 import { ZOOM_STEP } from "../lib/mapZoom";
 import { Link, replaceKeepingState, useLocation } from "../router";
 import "../mars.css";
+import { pageText, useHead } from "../seo/head";
 
 const ORDER = ["curiosity", "perseverance", "spirit", "opportunity"];
 /** Preferred side of a marker for its name (another one is taken if it covers a marker or a label). */
@@ -112,7 +113,7 @@ interface CardState {
 }
 
 export function Mars() {
-  useTitle("Whole Mars — Sol Index");
+  useHead({});
   const loc = useLocation();
   const phone = useMedia("(max-width: 640px)", false);
   const [rovers, reloadRovers] = useRovers();
@@ -756,7 +757,10 @@ export function Mars() {
       <div class="mars-head">
         <h1>Whole Mars</h1>
         <p class="muted">
-          Pan the planet and select a marker. Curiosity and Perseverance have route maps.
+          <span>{pageText("/mars").lead[0]}</span>{" "}
+          <span>
+            Pan the planet and select a marker. Curiosity and Perseverance have route maps.
+          </span>
         </p>
       </div>
 

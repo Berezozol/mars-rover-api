@@ -52,6 +52,7 @@ export const ROUTE_TABLE: { template: string; build: (p: Params) => RouteMatch }
 ];
 
 const COMPILED = ROUTE_TABLE.map((r) => ({
+  template: r.template,
   parts: r.template.split("/").filter(Boolean),
   build: r.build,
 }));
@@ -72,8 +73,8 @@ function accepts(name: string, value: string): boolean {
   return spec.max === undefined || Number(value) <= spec.max;
 }
 
-/** Match already split and decoded path parts against the table; `null` if none fits. */
-export function matchParts(parts: string[]): RouteMatch | null {
+/** The template that fits already split and decoded path parts, with its parameters. */
+export function matchTemplate(parts: string[]): { template: string; params: Params } | null {
   for (const route of COMPILED) {
     if (route.parts.length !== parts.length) continue;
     const params: Params = {};
@@ -89,9 +90,16 @@ export function matchParts(parts: string[]): RouteMatch | null {
         ok = expected === actual;
       }
     }
-    if (ok) return route.build(params);
+    if (ok) return { template: route.template, params };
   }
   return null;
+}
+
+/** Match already split and decoded path parts against the table; `null` if none fits. */
+export function matchParts(parts: string[]): RouteMatch | null {
+  const found = matchTemplate(parts);
+  if (!found) return null;
+  return ROUTE_TABLE.find((r) => r.template === found.template)!.build(found.params);
 }
 
 /** The `routes.json` document (`version` 1). */

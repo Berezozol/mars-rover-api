@@ -219,8 +219,15 @@ mars_prune_frontend
 edge() { curl -sk -m 10 --resolve solindex.net:443:127.0.0.1 "$@"; }
 code() { edge -o /dev/null -w '%{http_code}' "https://solindex.net$1" || true; }
 site_problems=""
-app_index="$(curl -fsS -m 10 http://127.0.0.1:8000/ 2>/dev/null || true)"
-edge_index="$(edge -f https://solindex.net/ || true)"
+# The app adds page data to `/` from the database under a time limit and falls back to the plain
+# index.html when it runs out (a cold cache right after the restart): one of two requests may get
+# the fallback. So compare up to 3 times, and warn only if they never match.
+for attempt in 1 2 3; do
+  app_index="$(curl -fsS -m 10 http://127.0.0.1:8000/ 2>/dev/null || true)"
+  edge_index="$(edge -f https://solindex.net/ || true)"
+  [[ -n "$app_index" && "$app_index" == "$edge_index" ]] && break
+  (( attempt == 3 )) || sleep 2
+done
 if [[ -z "$app_index" || "$app_index" != "$edge_index" ]]; then
   site_problems+=" index.html differs between the app and Caddy, or one did not answer;"
 fi

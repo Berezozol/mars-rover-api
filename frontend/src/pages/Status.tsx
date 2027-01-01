@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, type HealthRover, type HealthSync } from "../api/client";
 import { PageSkeleton } from "../components/States";
-import { useAsync, useTitle } from "../lib/hooks";
+import { useAsync } from "../lib/hooks";
+import { useHead } from "../seo/head";
 
 const REFRESH_MS = 60_000;
 
@@ -81,7 +82,7 @@ function RoverCard({ r }: { r: HealthRover }) {
 }
 
 export function Status() {
-  useTitle("Status — Sol Index");
+  useHead({});
   const checkedAt = useRef(0);
   const [state, reload] = useAsync(async (signal) => {
     try {

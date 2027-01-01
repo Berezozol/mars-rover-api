@@ -3,7 +3,8 @@
 Usage:
     uv run python deploy/smoke.py https://mars-api.example.ts.net
 
-Needs only httpx and the standard library. Sends 28 to 32 requests (17 of them count against the
+Needs only httpx and the standard library. Sends 28 to 32 requests, plus up to about 18 for the
+search checks (robots.txt, the sitemap files and one address of each); 17 of them count against the
 per-IP rate limit of 60/min; one more when /openapi.json redirects to the API host), never
 follows redirects (except the one hop of the /openapi.json check). With --with-mer-image it
 also fetches a full-size Opportunity image (a PDS download and conversion, one more request).
@@ -17,6 +18,18 @@ the check is skipped there (and counts as passed) unless --require-site-404 is g
 missing routes.json fails it (use that once the frontend with routes.json is published, so a
 frontend that stops emitting it is caught). Exit code 0 when every check passes, 1
 otherwise.
+
+Search engines: /nope must carry noindex, /rovers/curiosity/timeline its own title (and, with
+SITE_BASE_URL set, its canonical address), /robots.txt, /sitemap.xml and the first address of each
+sitemap file must answer 200. A PREVIOUS version (after a rollback) is recognised by having
+neither: its build publishes no /seo.json AND the app has no /robots.txt; those checks are then
+reported as not applied and the old rule (404 and 200 pages identical) holds. Only one of the two
+present is a failure; a 5xx from /robots.txt is a failure too. The title and canonical address
+are asked for up to 3 times (the app serves the plain page when the page data is late; the output
+says when a retry was needed). --require-search fails a previous version too (use it after a
+release).
+On solindex.net and api.solindex.net a robots.txt without a Sitemap line is a failure (SITE_BASE_URL
+did not reach the app); elsewhere it means the setting is off and the sitemap must answer 404.
 
 Umami (deploy/README.md, section 12) is checked only on request, so that the smoke test stays green
 before the rollout: --umami on adds 8 requests (the tracker and the closed paths of the site hosts,
@@ -35,10 +48,12 @@ every state of the release (a missing asset is a 404 even on the old app); the p
 from __future__ import annotations
 
 import argparse
+import html
 import http.client
 import json
 import re
 import sys
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -68,6 +83,13 @@ PATH_TRAVERSAL_PROBES = (
 EXPECTED_ROVERS = {"curiosity", "opportunity", "perseverance", "spirit"}
 # v2 also lists the Ingenuity helicopter (stage 12); v1 keeps the original four.
 EXPECTED_V2_ROVERS = EXPECTED_ROVERS | {"ingenuity"}
+# The production hosts: SITE_BASE_URL must be set there, with this value.
+SITE_HOSTS = ("solindex.net", "api.solindex.net")
+SITE_ORIGIN = "https://solindex.net"
+TIMELINE_PATH = "/rovers/curiosity/timeline"
+# The app serves the plain page when the page data misses its 300 ms budget: ask again.
+TITLE_TRIES = 3
+TITLE_RETRY_SECONDS = 1.0
 
 
 class CheckFailed(Exception):
@@ -77,6 +99,35 @@ class CheckFailed(Exception):
 def _expect(condition: bool, message: str) -> None:
     if not condition:
         raise CheckFailed(message)
+
+
+def _title(page: str) -> str:
+    match = re.search(r"<title[^>]*>(.*?)</title>", page, re.IGNORECASE | re.DOTALL)
+    return match.group(1).strip() if match else ""
+
+
+def _tag_value(page: str, tag: str, key: str, wanted: str, attr: str) -> str:
+    """`attr` of the first `<tag key="wanted" ...>`, whatever the order of the attributes."""
+    for found in re.findall(rf"<{tag}\b[^>]*>", page, re.IGNORECASE):
+        if re.search(rf'\b{key}="{wanted}"', found, re.IGNORECASE):
+            value = re.search(rf'\b{attr}="([^"]*)"', found, re.IGNORECASE)
+            return html.unescape(value.group(1)) if value else ""
+    return ""
+
+
+def _locs(xml: str) -> list[str]:
+    return [html.unescape(x.strip()) for x in re.findall(r"<loc>([^<]*)</loc>", xml)]
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _path(url: str) -> str:
+    """Path and query of an absolute address: it is requested from the tested host."""
+    parts = urlsplit(url)
+    return parts.path + (f"?{parts.query}" if parts.query else "")
 
 
 def _json(response: httpx.Response) -> Any:
@@ -106,6 +157,7 @@ class Smoke:
         local: bool = False,
         require_site_404: bool = False,
         umami: str | None = None,
+        require_search: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.umami = umami
@@ -119,6 +171,9 @@ class Smoke:
             headers={"User-Agent": "mars-rover-api-smoke/1.0"},
         )
         self.require_site_404 = require_site_404
+        self.require_search = require_search
+        self.site_host = urlsplit(self.base_url).hostname in SITE_HOSTS
+        self._search: tuple[bool, httpx.Response] | None = None
         self.requests = 0
         self.failures = 0
         self.photo_id: int | None = None
@@ -208,6 +263,33 @@ class Smoke:
             "" if strict else " (404 required under /assets only: no routes.json)"
         )
 
+    def _search_state(self) -> tuple[bool, httpx.Response]:
+        """(build publishes /seo.json, the answer to /robots.txt); asked once."""
+        if self._search is None:
+            seo: Any = None
+            r = self.get("/seo.json")
+            if r.status_code == 200:
+                try:
+                    seo = r.json()
+                except ValueError:
+                    seo = None  # a server without the file answers 200 with index.html
+            published = isinstance(seo, dict) and seo.get("version") == 1
+            self._search = (published, self.get("/robots.txt"))
+        return self._search
+
+    def _previous_version(self) -> bool:
+        """Neither /seo.json nor /robots.txt: a version from before the search release."""
+        published, robots = self._search_state()
+        html_page = robots.headers.get("content-type", "").startswith("text/html")
+        absent = robots.status_code == 404 or (robots.status_code == 200 and html_page)
+        previous = not published and absent
+        if previous and self.require_search:
+            raise CheckFailed(
+                "no /seo.json and no /robots.txt: this is a previous version "
+                "(--require-search was given)"
+            )
+        return previous
+
     def site_404(self) -> str:
         if not self._routes_published():
             if self.require_site_404:
@@ -219,11 +301,89 @@ class Smoke:
             'id="app"' in unknown.text,
             "/nope: the 404 body is not the web interface (no id=app)",
         )
-        route = self.get("/rovers/curiosity/timeline")
+        route = self.get(TIMELINE_PATH)
         _status(route, 200)
-        _expect('id="app"' in route.text, "/rovers/curiosity/timeline: body is not index.html")
-        _expect(unknown.text == route.text, "the 404 and the 200 page are different index.html")
-        return "/nope -> 404, /rovers/curiosity/timeline -> 200, same index.html"
+        _expect('id="app"' in route.text, f"{TIMELINE_PATH}: body is not index.html")
+        statuses = f"/nope -> 404, {TIMELINE_PATH} -> 200"
+        if self._previous_version():
+            _expect(unknown.text == route.text, "the 404 and the 200 page are different index.html")
+            return f"{statuses}, same index.html (previous version: no page data expected)"
+        robots_meta = _tag_value(unknown.text, "meta", "name", "robots", "content")
+        _expect("noindex" in robots_meta.lower(), "/nope: no meta robots noindex")
+        home = self.get("/")
+        _status(home, 200)
+        other_titles = (_title(home.text), _title(unknown.text))
+        canonical_wanted = bool(re.search(r"(?im)^sitemap:", self._search_state()[1].text))
+        tries = 1
+        while True:
+            problem = self._page_data_problem(route.text, other_titles, canonical_wanted)
+            if not problem or tries == TITLE_TRIES:
+                break
+            time.sleep(TITLE_RETRY_SECONDS)
+            route = self.get(TIMELINE_PATH)
+            _status(route, 200)
+            tries += 1
+        _expect(
+            not problem,
+            f"{problem} after {tries} tries; page data not added "
+            "(seo.json, the markers in index.html, the database)",
+        )
+        retried = f" (needed {tries} tries: page data was late)" if tries > 1 else ""
+        return f"{statuses}, noindex and own title{retried}"
+
+    def _page_data_problem(
+        self, page: str, other_titles: tuple[str, str], canonical_wanted: bool
+    ) -> str:
+        """What the timeline page lacks of its own head; empty when it is complete."""
+        title = _title(page)
+        if not title or title in other_titles:
+            return f"{TIMELINE_PATH}: no title of its own ({title!r})"
+        canonical = _tag_value(page, "link", "rel", "canonical", "href")
+        if canonical_wanted and urlsplit(canonical).path != TIMELINE_PATH:
+            return f"{TIMELINE_PATH}: canonical {canonical!r}"
+        return ""
+
+    def search_files(self) -> str:
+        if self._previous_version():
+            return (
+                "NOT CHECKED: previous version (no /seo.json, no /robots.txt), "
+                "expected only after a rollback"
+            )
+        published, robots = self._search_state()
+        _status(robots, 200)
+        ctype = robots.headers.get("content-type", "")
+        _expect(ctype.startswith("text/plain"), f"/robots.txt content-type {ctype!r}")
+        _expect(published, "/robots.txt is served but the build publishes no /seo.json")
+        line = re.search(r"(?im)^sitemap:[ \t]*(\S+)", robots.text)
+        if line is None:
+            _expect(
+                not (self.site_host or self.require_search),
+                "/robots.txt has no Sitemap line: SITE_BASE_URL did not reach the app",
+            )
+            _status(self.get("/sitemap.xml"), 404)
+            return "SITE_BASE_URL not set: no Sitemap line, /sitemap.xml -> 404"
+        origin = _origin(line.group(1))
+        if self.site_host:
+            _expect(origin == SITE_ORIGIN, f"Sitemap line points to {origin}, not {SITE_ORIGIN}")
+        _expect(_path(line.group(1)) == "/sitemap.xml", f"Sitemap line {line.group(1)!r}")
+
+        def locs_of(path: str) -> list[str]:
+            r = self.get(path)
+            _expect(r.status_code == 200, f"{path}: HTTP {r.status_code}, want 200")
+            ctype = r.headers.get("content-type", "")
+            _expect("xml" in ctype, f"{path}: content-type {ctype!r}, expected XML")
+            locs = _locs(r.text)
+            _expect(bool(locs), f"{path}: no addresses")
+            _expect(_origin(locs[0]) == origin, f"{path}: {locs[0]!r} is not under {origin}")
+            return locs
+
+        files = [_path(loc) for loc in locs_of("/sitemap.xml")]
+        _expect("/sitemaps/pages.xml" in files, f"no /sitemaps/pages.xml in the index: {files}")
+        for name in files:
+            first = _path(locs_of(name)[0])
+            status = self.get(first).status_code
+            _expect(status == 200, f"{first} (first address of {name}): HTTP {status}, want 200")
+        return f"robots.txt, {len(files)} sitemap files, first address of each -> 200"
 
     def developers_page(self) -> str:
         r = self.get("/developers")
@@ -501,6 +661,12 @@ def main(argv: list[str] | None = None) -> int:
         help="fail the site 404 check when /routes.json is not published (instead of skipping it)",
     )
     parser.add_argument(
+        "--require-search",
+        action="store_true",
+        help="fail when the server is a version without /seo.json and /robots.txt (use after a "
+        "release), and require a Sitemap line in robots.txt",
+    )
+    parser.add_argument(
         "--umami",
         choices=("on", "off"),
         help="also check Umami: 'on' = enabled (tracker served, panel locked), 'off' = all closed "
@@ -521,6 +687,7 @@ def main(argv: list[str] | None = None) -> int:
         local=args.local,
         require_site_404=args.require_site_404,
         umami=args.umami,
+        require_search=args.require_search,
     )
     print(f"Smoke test of {smoke.base_url}")
     redirect_name = "v1 trailing slash -> 307" + (" to https" if smoke.https else "")
@@ -528,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
         ("GET /health -> 200", smoke.health),
         ("GET / -> 200 text/html", smoke.home_page),
         ("unknown site path -> 404, route -> 200 (when routes.json exists)", smoke.site_404),
+        ("robots.txt and sitemaps", smoke.search_files),
         ("path traversal probes -> no file content, 404", smoke.path_traversal),
         ("GET /developers -> 200 text/html", smoke.developers_page),
         ("GET /llms.txt contains the base URL", smoke.llms_txt),

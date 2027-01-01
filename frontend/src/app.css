@@ -16,6 +16,10 @@ html {
 .skip-link:focus {
   top: var(--s2);
 }
+/* The footer stays below the first screen while a page loads: no layout shift when it grows. */
+main {
+  min-height: 100vh;
+}
 main:focus {
   outline: none;
 }
@@ -146,7 +150,7 @@ pre.raw {
 }
 .hero h1 {
   font-size: var(--fs-2xl);
-  max-width: 22ch;
+  max-width: 34ch;
 }
 .hero p {
   max-width: 62ch;
@@ -162,6 +166,9 @@ pre.raw {
 }
 .quick .field {
   min-width: 140px;
+}
+.quick-wait {
+  visibility: hidden;
 }
 .rover {
   display: flex;
@@ -358,6 +365,20 @@ pre.raw {
 }
 .page-head h1 {
   margin: 0;
+}
+/* Compact and on one line: the first row of photos has to fit a 1280x800 screen. */
+.page-head-lead {
+  flex-basis: 100%;
+}
+@media (min-width: 720px) {
+  .page-head-lead {
+    margin: calc(-1 * var(--s3)) 0 calc(-1 * var(--s1));
+  }
+}
+.page-head-lead p {
+  margin: 0;
+  max-width: none;
+  font-size: var(--fs-sm);
 }
 .rover-tabs {
   display: flex;

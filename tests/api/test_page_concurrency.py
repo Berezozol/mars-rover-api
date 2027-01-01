@@ -183,7 +183,7 @@ async def make_page(make_keys_app: MakeApp, tmp_path: Path) -> Callable[..., Awa
         f"<!doctype html><html><body><!-- {INDEX_MARKER} --></body></html>", encoding="utf-8"
     )
     (dist / "assets" / "app-abc123.js").write_text("console.log(1);\n", encoding="utf-8")
-    (dist / "robots.txt").write_text("User-agent: *", encoding="utf-8")
+    (dist / "favicon.svg").write_text("<svg/>", encoding="utf-8")
     made: list[PageEnv] = []
 
     async def make(**extra: Any) -> PageEnv:
@@ -271,7 +271,7 @@ async def test_page_app_built_without_the_override_uses_the_default_of_16(
 PAGE_PATHS = [
     pytest.param("/", id="root"),
     pytest.param("/assets/app-abc123.js", id="frontend-asset"),
-    pytest.param("/robots.txt", id="frontend-file"),
+    pytest.param("/favicon.svg", id="frontend-file"),
     pytest.param("/rovers/curiosity", id="frontend-page"),
     pytest.param("/health", id="health"),
     pytest.param("/health/sync", id="health-sync"),

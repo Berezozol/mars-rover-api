@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/preact";
 import { describe, expect, it } from "vitest";
-import { apiError } from "./helpers";
+import { apiError, page, photo } from "./helpers";
 import { radiationResponse } from "./fixtures/radiation";
 import { CUR_SOL, PER_SOL } from "./fixtures/solreport";
 import {
@@ -35,9 +35,19 @@ const photosLink = (rover: string, sol: number) =>
     .queryAllByRole("link", { name: /photos of this sol/i })
     .filter((a) => a.getAttribute("href") === `/rovers/${rover}?sol=${sol}`);
 
+// Without weather the page asks whether the sol has photos at all (one item, for `total`).
+const PHOTOS = "/api/v2/rovers/curiosity/photos";
+const solHasPhotos = (url: URL) =>
+  url.search === `?sol=${CUR_SOL}&per_page=1`
+    ? page([photo(1, { rover: CUR, sol: CUR_SOL })], 12, 1, 1)
+    : apiError(422, "validation_error", `unexpected photos query ${url.search}`);
+
 describe("sol report without weather: radiation is still shown", () => {
   it("Curiosity, weather 404, radiation present: both radiation blocks and the hourly charts", async () => {
-    openReport(reportPath(CUR, CUR_SOL), { [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL) });
+    openReport(reportPath(CUR, CUR_SOL), {
+      [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
+      [PHOTOS]: solHasPhotos,
+    });
     expect(await screen.findByRole("heading", { name: HOURLY })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: DAILY })).toBeTruthy();
     await waitFor(() => expect(charts(/dose rate/i)).toHaveLength(1));
@@ -49,7 +59,10 @@ describe("sol report without weather: radiation is still shown", () => {
   });
 
   it("Curiosity, weather 404: the page says the weather is missing and keeps the photos link", async () => {
-    openReport(reportPath(CUR, CUR_SOL), { [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL) });
+    openReport(reportPath(CUR, CUR_SOL), {
+      [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
+      [PHOTOS]: solHasPhotos,
+    });
     await screen.findByRole("heading", { name: HOURLY });
     expect(mainText()).toMatch(NO_WEATHER);
     expect(mainText()).toMatch(new RegExp(`\\b${CUR_SOL}\\b`));
@@ -60,7 +73,10 @@ describe("sol report without weather: radiation is still shown", () => {
   });
 
   it("Curiosity, weather 404: the weather empty state sits above the radiation, no weather-only controls", async () => {
-    openReport(reportPath(CUR, CUR_SOL), { [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL) });
+    openReport(reportPath(CUR, CUR_SOL), {
+      [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
+      [PHOTOS]: solHasPhotos,
+    });
     const note = await screen.findByTestId("no-weather");
     const hourly = await screen.findByRole("heading", { name: HOURLY });
     expect(note.compareDocumentPosition(hourly) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -69,7 +85,10 @@ describe("sol report without weather: radiation is still shown", () => {
   });
 
   it("Curiosity, weather 404: the hourly radiation is asked for this sol only", async () => {
-    const m = openReport(reportPath(CUR, CUR_SOL), { [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL) });
+    const m = openReport(reportPath(CUR, CUR_SOL), {
+      [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
+      [PHOTOS]: solHasPhotos,
+    });
     await waitFor(() => expect(charts(/dose rate/i)).toHaveLength(1));
     expect(m.calls.filter((c) => c.pathname === RADH(CUR_SOL))).toHaveLength(1);
     expect(
@@ -83,6 +102,7 @@ describe("sol report with no weather and no radiation", () => {
     [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
     [RADH(CUR_SOL)]: noRadiationHours(CUR_SOL),
     [RAD]: radiationResponse([]),
+    [PHOTOS]: solHasPhotos,
   };
 
   it("weather 404, radiation 404 and no daily row: one plain empty state, no radiation charts, no error", async () => {
@@ -100,6 +120,7 @@ describe("sol report with no weather and no radiation", () => {
     openReport(reportPath(CUR, CUR_SOL), {
       [WXD(CUR, CUR_SOL)]: noWeather(CUR_SOL),
       [RADH(CUR_SOL)]: noRadiationHours(CUR_SOL),
+      [PHOTOS]: solHasPhotos,
     });
     await screen.findByRole("heading", { level: 1 });
     await waitFor(() => expect(mainText()).toMatch(/no (weather )?data|no weather/i));
