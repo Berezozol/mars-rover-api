@@ -25,7 +25,14 @@ mars_compose() {
 # lock is flock(1) on $MARS_DIR/.deploy.lock, held on file descriptor 9 until the script exits;
 # the second one refuses at once (no waiting). The scripts do not call each other (they share
 # these functions), so there is no self-deadlock. Call it once, near the top, before any change.
+# The one exception: weekly-release.sh holds the lock and runs update.sh / publish-frontend.sh with
+# MARS_DEPLOY_LOCK_HELD=1; they inherit fd 9, on which flock succeeds again. The variable counts
+# only when fd 9 really is the lock file.
 mars_deploy_lock() {
+  if [[ "${MARS_DEPLOY_LOCK_HELD:-}" == "1" && /proc/self/fd/9 -ef "$MARS_DIR/.deploy.lock" ]] \
+    && flock -n 9 2>/dev/null; then
+    return 0
+  fi
   exec 9>"$MARS_DIR/.deploy.lock" || return 1
   flock -n 9 || {
     echo "another update.sh or publish-frontend.sh is running (lock $MARS_DIR/.deploy.lock): wait for it" >&2
@@ -67,7 +74,7 @@ _mars_service_images() {
 # Body of the check; every failure is an explicit `return 1` (it may run inside `if`, where
 # `set -e` does not apply).
 _mars_pin_problems() {
-  local file="${1:-$COMPOSE_FILE}" resolved svc img literal bad="" local_svcs
+  local file="${1:-$COMPOSE_FILE}" resolved svc img bad="" local_svcs
   resolved="$(docker compose -p "$MARS_PROJECT" -f "$file" --project-directory "$MARS_DIR" \
     --profile '*' config)" \
     || { echo "cannot read $file (docker compose config failed, see above)" >&2; return 1; }

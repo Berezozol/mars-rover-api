@@ -1,0 +1,12 @@
+[Unit]
+Description=Telegram message: the weekly release unit failed
+Documentation=file:///srv/mars/repo/deploy/README.md
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+# Started by OnFailure= of mars-weekly-release.service. After a failed release or rollback it
+# repeats the script's own message; after a SIGKILL it is the only one.
+ExecStart=/bin/bash -c '. /srv/mars/repo/deploy/vps/lib.sh && notify "weekly release: the unit failed. Check: journalctl -u mars-weekly-release, /health and APP_TAG in .env"'
+NoNewPrivileges=yes

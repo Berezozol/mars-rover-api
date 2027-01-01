@@ -150,12 +150,13 @@ Files in `deploy/vps/`:
 | `Caddyfile` | HTTPS, one upstream for both hosts, `www` redirect, admin closed (404), `/docs`, `/redoc`, `/openapi.json` of the site host redirected to the API host, unknown Host aborted (`strict_sni_host` and catch-all sites), URL/header/body limits, timeouts, HSTS, Content-Security-Policy per kind of response, no `Server`/`Via`, the web interface assets and top-level files served by Caddy itself (compressed there; nothing else is compressed by Caddy, the pages come from the app), JSON logs without credentials |
 | `.env.example` | all variables of the VPS `.env` |
 | `update.sh` | pull, build, copy compose/Caddyfile, stage the web interface files, backup, migrate, activate the files, restart, health check |
+| `weekly-release.sh` | `weekly-release.sh [--dry-run]`: releases a safe commit of `origin/master` once a week, rolls back when it misbehaves (section 2, "Weekly release") |
 | `publish-frontend.sh` | `publish-frontend.sh <tag>`: Caddy and the app serve the web interface of that image, and the app is recreated to read it (after a rollback of the app); without arguments it lists the staged releases |
 | `backup.sh`, `restore.sh`, `verify-backup.sh` | weekly dump (4 kept; plus `umami-<stamp>.dump` when Umami exists), pre-update dump (3 kept) and pre-import dump (2 kept) with `.sha256`, restore, weekly restore test |
 | `pull-backup.ps1` | runs on the owner's Windows computer: downloads the newest verified dump (size and SHA-256 checked), keeps 12 |
 | `host-check.sh` | disk, memory, containers, `/health`, HTTPS, backup age -> Telegram |
 | `rad-import.sh`, `weather-import.sh`, `rad-sync.sh` | import of an export file (status, backup, import, status), monthly `rad sync` (7a) |
-| `systemd/` | timers: `mars-backup` (Sunday 02:30 UTC), `mars-verify-backup` (Sunday 03:30 UTC), `mars-hostcheck` (every 5 min), `mars-umami-retention` (daily 04:10 UTC; section 12), `mars-rad-sync` (1st of the month, 06:00 UTC; enable after the RAD import, 7a); `mars-limits.service` (loads the nftables limits at boot, enabled by `limits.sh apply`) |
+| `systemd/` | timers: `mars-backup` (Sunday 02:30 UTC), `mars-verify-backup` (Sunday 03:30 UTC), `mars-hostcheck` (every 5 min), `mars-umami-retention` (daily 04:10 UTC; section 12), `mars-rad-sync` (1st of the month, 06:00 UTC; enable after the RAD import, 7a), `mars-weekly-release` (Wednesday 10:00 UTC; section 2); `mars-limits.service` (loads the nftables limits at boot, enabled by `limits.sh apply`) |
 | `limits.sh` | per-client connection and new-connection limits on TCP 80/443 in nftables (`mars-limits.service` loads them at boot); `apply`, `check`, `status`, `remove`; see "Edge limits" |
 | `bootstrap.sh` | server preparation (already applied), installs the units |
 | `lib.sh` | helpers sourced by the scripts |
@@ -375,7 +376,11 @@ docker image ls mars-rover-api                        # pick the previous tag
 sed -i 's/^APP_TAG=.*/APP_TAG=<previous-tag>/' .env
 /srv/mars/repo/deploy/vps/publish-frontend.sh <previous-tag>   # links the build and recreates the app
 docker compose up -d app                                       # (a no-op after the script; explicit for the image tag)
+/srv/mars/repo/deploy/vps/weekly-release.sh --skip <bad-commit> # the timer must not release it again
 ```
+
+The last line matters when the weekly release is enabled: without it the next run would release
+the bad commit again ("Weekly release").
 
 Forgetting the `publish-frontend.sh` line is not an outage (the site keeps serving a complete newer
 release of the interface, which talks to the older API), but the two then differ; `publish-frontend.sh` without
@@ -475,6 +480,63 @@ paths cost an app connection each (see "Edge limits", "Concurrency"). Until the 
 changed `www/current` link by itself (AC-8 of the site 404 spec, backend) `publish-frontend.sh`
 recreates the app for you (temporary, marked in the script), and a build published when the app
 started without one is seen only after such a restart.
+
+#### Weekly release
+
+`mars-weekly-release.timer` (Wednesday 10:00 UTC, no catch-up after a downtime) runs
+`weekly-release.sh`. The manual release (`/release`, `update.sh`) works as before and at any time.
+
+What one run does: `git fetch`; nothing to do when `origin/master` is `APP_TAG`. Otherwise it
+checks everything below (including `smoke.py` against the running version), fast-forwards the clone
+to exactly the checked commit, runs `update.sh --skip-pull`, then checks `/health` and runs
+`smoke.py` (inside the new app image, through Caddy).
+A Telegram message reports the commit and the list of changes. If the release fails after the
+switch, it does the rollback of this section (`APP_TAG`, `publish-frontend.sh`), reports "ROLLED
+BACK" and leaves the unit failed; after the rollback `smoke.py` runs against the previous version,
+and if that fails too the message is "ROLLBACK FAILED". A rolled-back commit is not tried again:
+its SHA is in `/srv/mars/.weekly-release-skip`, and the runs skip it until `master` moves (or
+`/release`). `weekly-release.sh --skip <commit>` writes the same marker by hand; to let the timer
+try the commit again, delete the file.
+
+Time limits: `update.sh` 45 min (`WEEKLY_UPDATE_TIMEOUT`, seconds), each smoke test 5 min
+(`WEEKLY_SMOKE_TIMEOUT`), the unit 2 h. A run that is stopped (`systemctl stop`, reboot) sends a
+message and, if the switch has already happened, rolls back within the unit's 10 min stop
+timeout. Whenever the unit fails, `mars-weekly-release-failed.service` sends one more message (the
+only one after a SIGKILL: then check `APP_TAG` and `/health` by hand).
+
+It refuses (nothing is released, a message says why):
+
+| Reason | What to do |
+|---|---|
+| `migrations/`, `alembic.ini`, `deploy/` or `.env.example` changed since `APP_TAG` (also a root `.env.example` only) | `/release`: there may be manual steps |
+| a CI job (`Lint, migrations, tests`, `Frontend`, `Docker build`) of that commit is not green or missing, or GitHub does not answer | wait for CI or fix it |
+| disk `/` 85 % full or more, or `/health` not `ok` | fix the server first |
+| another `update.sh` or publish holds the deploy lock (and they refuse while this runs) | nothing |
+| the smoke test already fails on the running version | fix that first |
+| the head of `master` was rolled back or marked with `--skip` | a new commit, or `/release` |
+| `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` empty (reason in the log only) | fill them in `.env` |
+| local changes or untracked files in the clone, `master` does not continue `APP_TAG`, `APP_TAG` is not a commit, its image is gone | `/release` |
+
+The first release that brings these files changes `deploy/`, so it is a manual `/release`.
+
+Enable (once, after that release):
+
+```
+sudo install -m 644 /srv/mars/repo/deploy/vps/systemd/mars-weekly-release* /etc/systemd/system/
+sudo systemctl daemon-reload
+/srv/mars/repo/deploy/vps/weekly-release.sh --dry-run   # as deploy; prints "DECISION: ..."
+git -C /srv/mars/repo status --porcelain                # must print nothing
+printf '\nWEEKLY_RELEASE=on\n' >> /srv/mars/.env         # or edit the existing line
+sudo systemctl enable --now mars-weekly-release.timer
+systemctl list-timers mars-weekly-release.timer
+sudo systemctl start mars-weekly-release-failed.service # test: a "unit failed" message arrives
+```
+
+Pause: set `WEEKLY_RELEASE=off` in `/srv/mars/.env` (or `sudo systemctl disable --now
+mars-weekly-release.timer`). Dry run: `--dry-run` changes nothing except `git fetch` and sends no
+message; it works while switched off. Run now: `sudo systemctl start mars-weekly-release.service`.
+Log: `journalctl -u mars-weekly-release`. Another day or hour: `sudo systemctl edit
+mars-weekly-release.timer` with an empty `OnCalendar=` line followed by the new one.
 
 ### 3. Backups and restore
 
@@ -715,14 +777,14 @@ in `incoming/`, so before the upload the volume needs more than 3 x the upload +
 
 | Upload | Size | Free at publish time | Free before the upload | `--check-space` |
 | --- | --- | --- | --- | --- |
-| `mars` v4 (parts) | 6.76 GiB | > 14.5 GiB | > 21.3 GiB | `11` |
+| `mars` v4 (parts) | 6.76 GiB | > 14.5 GiB | > 21.3 GiB | `7` |
 | rovers v5 (`tiles-v5.tar`) | 581 MB (0.54 GiB) | > 2.1 GiB | > 2.6 GiB | `1` |
 
 `publish-tiles.sh --check-space <GB>` runs BEFORE the upload (read-only, no lock), so a full disk
-is found at the start and not after hours of copying. It takes whole gigabytes, requires 2 x that +
-`TILES_RESERVE_MB` (minus the archives already in `incoming/`) and about 800 thousand free inodes.
-It does not add the space the parts themselves take, so pass about 1.5 x the upload size, rounded
-up (`11` for v4). Put it in the same ssh command as the transfer (below). The peak use measured for
+is found at the start and not after hours of copying. It takes the real upload size in whole
+gigabytes, rounded up (`7` for v4), and requires 3 x that + `TILES_RESERVE_MB` (parts in
+`incoming/`, the unpacked copy and the publish margin), minus the archives already in `incoming/`,
+plus about 800 thousand free inodes. Put it in the same ssh command as the transfer (below). The peak use measured for
 v4 was 14.5 GiB above the state before the upload; 7.6 GiB stay after publishing.
 
 **Upload in parts.** `scripts/global_basemap_build.py` writes
@@ -735,9 +797,9 @@ or fall back to `scp` per part:
 ```
 # WSL (rsync resumes an interrupted part: --partial keeps the half-copied file)
 # --rsync-path runs the space check on the server first; rsync does not start when it fails
-rsync -av --partial --progress -e ssh --rsync-path='/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 11 && rsync' /mnt/c/.../data/basemap/global/out<N>/parts/ deploy@api.solindex.net:/srv/mars/incoming/
+rsync -av --partial --progress -e ssh --rsync-path='/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 7 && rsync' /mnt/c/.../data/basemap/global/out<N>/parts/ deploy@api.solindex.net:/srv/mars/incoming/
 # Without rsync: check the space, then scp the parts one by one (and MANIFEST.sha256); after an interruption repeat only the broken part
-C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 11" && C:\Windows\System32\OpenSSH\scp.exe data\basemap\global\out<N>\parts\tiles-v<N>-mars-07.tar deploy@api.solindex.net:/srv/mars/incoming/
+C:\Windows\System32\OpenSSH\ssh.exe deploy@api.solindex.net "/srv/mars/repo/deploy/vps/publish-tiles.sh --check-space 7" && C:\Windows\System32\OpenSSH\scp.exe data\basemap\global\out<N>\parts\tiles-v<N>-mars-07.tar deploy@api.solindex.net:/srv/mars/incoming/
 ```
 
 Repeat the same command after an interruption: `rsync` continues the part, and a part that is

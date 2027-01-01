@@ -64,7 +64,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 TILES_DIR="${TILES_DIR:-$MARS_DIR/tiles}"
 TILES_INCOMING="${TILES_INCOMING:-$MARS_DIR/incoming}"
-TILES_RESERVE_MB="${TILES_RESERVE_MB:-1024}"  # free space required beyond 2 x archive size
+TILES_RESERVE_MB="${TILES_RESERVE_MB:-1024}"  # free space required beyond the archive multiples
 INODE_FREE_MIN_PCT="${INODE_FREE_MIN_PCT:-50}"  # warn when fewer inodes are free after publishing
 
 usage() {
@@ -116,8 +116,9 @@ elif command -v nice >/dev/null 2>&1; then
 fi
 
 # --- Pre-check of the space before an upload (read-only, no lock) --------------------------------
-# An upload of $check_gb GB needs 2 x that (the parts stay in incoming/ while the unpacked copy is
-# in tiles/.stage-v<N>/) + TILES_RESERVE_MB, minus what has already arrived (a resumed upload).
+# An upload of $check_gb GB (the real size, rounded up) needs 3 x that (the parts in incoming/, the
+# unpacked copy in tiles/.stage-v<N>/ and the margin the publish check wants on top, 2 x) +
+# TILES_RESERVE_MB, minus what has already arrived (a resumed upload).
 # Run it in the same ssh command before rsync/scp (README "Global basemap").
 if [[ -n "$check_gb" ]]; then
   mkdir -p "$TILES_DIR" "$TILES_INCOMING"
@@ -127,9 +128,9 @@ if [[ -n "$check_gb" ]]; then
   for f in "$TILES_INCOMING"/tiles-v*.tar; do
     [[ -f "$f" ]] && have=$(( have + $(stat -c %s "$f") ))
   done
-  need=$(( 2 * check_gb * 1073741824 + TILES_RESERVE_MB * 1048576 - have ))
+  need=$(( 3 * check_gb * 1073741824 + TILES_RESERVE_MB * 1048576 - have ))
   if [[ -z "$avail" ]] || (( avail <= need )); then
-    echo "not enough free space for an upload of ${check_gb} GB in $TILES_DIR: $(( ${avail:-0} / 1048576 )) MB free, need more than $(( need / 1048576 )) MB (2 x upload + ${TILES_RESERVE_MB} MB - $(( have / 1048576 )) MB already in incoming): refusing" >&2
+    echo "not enough free space for an upload of ${check_gb} GB in $TILES_DIR: $(( ${avail:-0} / 1048576 )) MB free, need more than $(( need / 1048576 )) MB (3 x upload + ${TILES_RESERVE_MB} MB - $(( have / 1048576 )) MB already in incoming): refusing" >&2
     exit 1
   fi
   inodes_need="${TILES_INODES_PER_VERSION:-800000}"

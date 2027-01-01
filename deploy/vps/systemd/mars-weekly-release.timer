@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekly release of the Mars Rover API
+
+[Timer]
+# Wednesday 10:00 UTC: daytime, away from the Sunday backup, the daily retention (04:10) and the
+# reboot of unattended-upgrades (05:00).
+OnCalendar=Wed *-*-* 10:00:00 UTC
+RandomizedDelaySec=5min
+# No catch-up: a missed week waits for the next one instead of releasing at boot.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
