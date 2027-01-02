@@ -131,7 +131,9 @@ describe("Photos browser", () => {
     expect(
       m.calls.some((c) => c.pathname.endsWith("/cameras") && c.searchParams.get("sol") === "2031"),
     ).toBe(true);
-    expect(m.calls.some((c) => c.pathname.endsWith("/manifest"))).toBe(false);
+    // The manifest is asked for this sol only (its date), never for the whole mission.
+    const manifests = m.calls.filter((c) => c.pathname.endsWith("/manifest")).map((c) => c.search);
+    expect(manifests).toEqual(["?from_sol=2031&to_sol=2031"]);
   });
 
   it("an Earth-date search shows mission-wide camera counts (no ?sol=)", async () => {

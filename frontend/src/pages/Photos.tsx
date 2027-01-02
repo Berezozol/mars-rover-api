@@ -225,7 +225,26 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
     !wide && anchorSol !== undefined && anchorSol > 0 ? Math.min(anchorSol - 1, maxSol) : undefined;
   const nextSol =
     !wide && anchorSol !== undefined && anchorSol < maxSol ? anchorSol + 1 : undefined;
-  const solDate = photos.status === "ok" ? photos.data.items[0]?.earth_date : undefined;
+  // A sol can span two Earth dates. Its date is the first one, as the server writes it in the HTML; the
+  // photos are newest first, so the last one listed is only a fallback.
+  const ownSol = !wide && f.sol !== undefined ? anchorSol : undefined;
+  const [solEntry] = useAsync(
+    () =>
+      ownSol === undefined
+        ? Promise.resolve(undefined)
+        : api
+            .manifest(rover.id, { from_sol: ownSol, to_sol: ownSol })
+            .then((m) => m.sols.find((s) => s.sol === ownSol))
+            .catch(() => undefined),
+    [rover.id, ownSol],
+  );
+  const listed = photos.status === "ok" ? photos.data.items : [];
+  const solDate =
+    ownSol === undefined
+      ? listed[0]?.earth_date
+      : ((solEntry.status === "ok" ? solEntry.data?.earth_date : undefined) ??
+        listed.at(-1)?.earth_date);
+  const dateReady = ownSol === undefined || solEntry.status !== "loading";
 
   // The head of a sol counts the whole sol: with filters, from the per-camera counts.
   const unfiltered = !(f.camera || f.sample_type || stopped || byDate);
@@ -239,7 +258,7 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
   const head = useHead(
     f.sol === undefined
       ? roverFacts(rover)
-      : photos.status === "ok"
+      : photos.status === "ok" && dateReady
         ? { ...roverFacts(rover), photos: solPhotos, earth_date: solDate }
         : undefined,
   );
@@ -340,7 +359,7 @@ function Browser({ rover, maxSol }: { rover: Rover; maxSol: number }) {
           </h2>
           <span class="muted small" id="result-sub" aria-live="polite">
             {photos.status === "loading" && "Loading…"}
-            {photos.status === "ok" && resultSummary(photos.data, solDate, byDate)}
+            {photos.status === "ok" && resultSummary(photos.data, dateReady ? solDate : "", byDate)}
           </span>
           <span class="spacer" />
           <div class="field inline-field">

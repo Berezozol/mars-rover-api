@@ -115,6 +115,8 @@ const PAGES = [
   "/rovers/spirit",
   "/rovers/ingenuity",
   "/rovers/curiosity?sol=1000",
+  // Spans two Earth dates (2026-10-26 and 2026-10-27).
+  "/rovers/curiosity?sol=5056",
   "photo",
   "/rovers/curiosity/map",
   "/rovers/perseverance/samples",

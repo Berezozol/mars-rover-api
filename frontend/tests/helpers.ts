@@ -47,6 +47,13 @@ export function mockApi(overrides: Record<string, Handler>) {
     "/tiles/mars.json": () => new Response("Not found", { status: 404 }),
     // The photo card asks for the rover list to know whether the rover has a feed.
     "/api/v2/rovers": { items: [perseverance, curiosity, spirit, ingenuity] },
+    // The page of a sol asks the manifest for the date of the sol; without an entry it uses the photos.
+    ...Object.fromEntries(
+      [perseverance, curiosity, spirit, ingenuity].map((r) => [
+        `/api/v2/rovers/${r.id}/manifest`,
+        manifest(r, []),
+      ]),
+    ),
     ...overrides,
   };
   const calls: URL[] = [];
