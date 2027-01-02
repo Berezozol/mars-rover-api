@@ -160,6 +160,14 @@ class Photo(Base):
         ),
         # Filter by camera (v2).
         Index("ix_photos_rover_id_camera_id_sol", "rover_id", "camera_id", "sol"),
+        # Per-camera parts of a multi-camera taken_at sort (v2).
+        Index(
+            "ix_photos_rover_id_camera_id_taken_at",
+            "rover_id",
+            "camera_id",
+            text("taken_at DESC"),
+            text("id DESC"),
+        ),
         # RSS feed (stage 16): photos stored by the regular sync, newest first.
         Index(
             "ix_photos_feed",

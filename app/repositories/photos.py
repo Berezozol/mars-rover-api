@@ -419,7 +419,8 @@ def _keys_query(flt: PhotoFilter, sort: PhotoSort, limit: int, offset: int, part
     """Sort keys of the rover's photos ``offset .. offset + limit``, id first.
 
     ``sol`` is selected only for the sol sorts: for ``taken_at`` sorts a constant is
-    selected instead, so the (rover_id, taken_at, id) index alone can answer the query.
+    selected instead, so the (rover_id, taken_at, id) index, or (rover_id, camera_id,
+    taken_at, id) for a single camera, alone can answer the query.
     Normally the planner walks the sort index and filters; with ``flt.narrow`` the matching
     rows are selected first (a MATERIALIZED CTE, named by ``part`` to stay unique in a
     union) and only then sorted, which is the right plan when they sit far from the start
