@@ -1,4 +1,4 @@
-# Weekly dependency updates: Python (uv), frontend (npm), GitHub Actions and the Dockerfile base images.
+# Weekly dependency updates: Python (uv; the app and mcp-server/), frontend (npm), GitHub Actions and the Dockerfile base images.
 # Not covered (update by hand, deploy/README.md "Pin images"): the images in deploy/*/compose.yml
 # (the `docker` ecosystem at / reads only Dockerfiles at /, not compose files under deploy/; the
 # VPS ones are also written as ${VAR:-default}), the postgres service image in
@@ -7,6 +7,11 @@ version: 2
 updates:
   - package-ecosystem: uv
     directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: uv
+    directory: /mcp-server
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

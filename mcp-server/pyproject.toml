@@ -1,0 +1,48 @@
+[project]
+name = "solindex-mcp"
+version = "0.1.0"
+description = "Unofficial local MCP server for the Sol Index Mars rover photo API"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.4.1,<2.5",
+    "httpx>=0.28,<1",
+]
+
+[project.scripts]
+solindex-mcp = "solindex_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "respx>=0.22",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/solindex_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+xfail_strict = true
+addopts = "--strict-markers"
+markers = [
+    "unit: fast tests without network",
+    "integration: the server over the MCP protocol (API mocked)",
+]
+
+[tool.ruff]
+extend = "../pyproject.toml"
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["T20", "S105", "S106", "S107"]

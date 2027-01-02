@@ -30,15 +30,16 @@ ZONES: dict[str, tuple[str, ...]] = {
         "docker-compose.yml",
         ".env.example",
         "alembic.ini",
+        "mcp-server/",
     ),
-    "qa-engineer": ("tests/", "scripts/record_fixtures.py"),
+    "qa-engineer": ("tests/", "scripts/record_fixtures.py", "mcp-server/tests/"),
     "architect": ("docs/ARCHITECTURE.md", "docs/proposals/"),
     "data-engineer": ("docs/DATA-SOURCES.md", "docs/reports/", "scripts/"),
     "designer": ("design/",),
     "devops": ("Dockerfile", ".dockerignore", ".github/", "deploy/"),
     "frontend-dev": ("frontend/",),
     "frontend-qa": ("frontend/tests/", "frontend/e2e/"),
-    "tech-writer": ("README.md", "examples/"),
+    "tech-writer": ("README.md", "examples/", "mcp-server/README.md"),
     # Built-in agents run without a role file: no writes inside the repository.
     "general-purpose": (),
     # Read-only roles (CLAUDE.md): they change nothing.
@@ -71,6 +72,7 @@ ROLE_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 # Paths a role must not write even though a broader prefix of its zone covers them.
 EXCLUDED: dict[str, tuple[str, ...]] = {
+    "backend-dev": ("mcp-server/tests/", "mcp-server/README.md"),
     "frontend-dev": ("frontend/tests/", "frontend/e2e/"),
     "data-engineer": ("scripts/record_fixtures.py",),
 }

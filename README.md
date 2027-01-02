@@ -167,6 +167,12 @@ uv run pytest -m unit             # fast tests, no database needed
 uv run ruff check . && uv run ruff format .
 ```
 
+## MCP server for Claude
+
+Ask about rover photos in Claude with the local MCP server in [`mcp-server/`](mcp-server/README.md):
+five read-only tools, no API key, runs on your computer. For Claude Code, install it with one command.
+The guide also covers Claude Desktop, limits, and privacy.
+
 ## Project docs
 
 - `docs/LEGACY-API.md` — v1 contract: behaviour of the original API, reconstructed from its code

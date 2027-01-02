@@ -107,6 +107,39 @@ jobs:
       - name: Tests
         run: uv run pytest -q -n 4
 
+  # Separate project with its own lock file; users install it on Windows too. No database.
+  # Ruff covers the folder from the root (job `checks`).
+  mcp-server:
+    name: MCP server (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No job pushes: the token must not stay in .git/config for later steps.
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: mcp-server/uv.lock
+
+      - name: Lock file matches pyproject.toml
+        run: uv lock --check --project mcp-server
+
+      - name: Tests
+        run: uv run --frozen --project mcp-server pytest -q mcp-server/tests
+
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
